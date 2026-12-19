@@ -1,28 +1,54 @@
-# Email chatbot
+# Email Chatbot
 
-Cilj je postavljati pitanja o Gmail porukama i prilozima i uz svaki odgovor vidjeti izvornu poruku.
+A FastAPI backend for a planned Gmail assistant. The goal is to answer questions about emails and attachments and link each answer to its source.
 
-## Početna struktura
+**Current behavior:** The chat endpoint validates a question and echoes it back. It does not access Gmail, store messages, or call an AI model. No API keys are needed.
 
-- U datoteci `app/main.py` napisat ćemo prvi program.
-- U folderu `tests/` pisat ćemo testove.
-- Datoteke `__init__.py` označavaju Python pakete. Zasad su prazne.
-- U `.gitignore` su pravila za izostavljanje lokalnih podataka i pristupnih podataka iz Gita.
+## Run locally
 
-## Prva vježba
-
-Otvori folder projekta u VS Codeu. U PowerShell terminalu pokreni:
+Use Python 3.13. From the project root in Windows PowerShell, create a virtual environment on the first run.
 
 ```powershell
-python -m venv .venv
+py -3.13 -m venv .venv
 ```
 
-U VS Codeu pritisni Ctrl+Shift+P, odaberi Python: Select Interpreter i izaberi Python iz foldera .venv. Za tu naredbu potrebna je Microsoftova ekstenzija Python.
-
-Provjeri putanju do novog interpretera:
+Activate the environment, install the dependencies, and start the development server.
 
 ```powershell
-.\.venv\Scripts\python.exe -c "import sys; print(sys.executable)"
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
 ```
 
-Za sada nema dodatnih biblioteka. Primjere poruka kasnije ćemo čuvati u lokalnom folderu `data/`.
+In a new terminal, activate the environment again. Repeat the install step when requirements change. Press Ctrl+C to stop the server.
+
+## Try the API
+
+Open [Swagger UI](http://127.0.0.1:8000/docs). Expand **POST /chat**, select **Try it out**, enter the following JSON, and select **Execute**.
+
+```json
+{
+  "question": "Who sent the invoice?"
+}
+```
+
+Expected response (HTTP 200)
+
+```json
+{
+  "answer": "I received your question: Who sent the invoice?"
+}
+```
+
+A missing or numeric `question` returns HTTP 422. To check whether the server is running, open [GET /](http://127.0.0.1:8000/).
+
+## Code structure
+
+| File | Responsibility |
+| --- | --- |
+| `app/main.py` | Creates the FastAPI app, registers the chat router, and serves the root endpoint. |
+| `app/routers/chat.py` | Handles POST requests to `/chat`. |
+| `app/schemas/chat.py` | Defines the request and response models. |
+| `app/services/chat_service.py` | Generates the placeholder reply. |
+
+Keep credentials, tokens, and personal email exports out of Git.
