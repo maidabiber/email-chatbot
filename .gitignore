@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+credentials*.json
+client_secret*.json
+token*.json
+*.db
+*.sqlite*
+*.eml
+*.mbox
+data/
