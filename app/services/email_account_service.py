@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,3 +43,14 @@ def create_email_account(
 
     db.refresh(account)
     return account
+
+
+def get_email_accounts_by_user_id(
+    db: Session,
+    user_id: int
+) -> list[EmailAccount]:
+    statement = select(EmailAccount).where(
+        EmailAccount.user_id == user_id
+    ).order_by(EmailAccount.id)
+
+    return list(db.scalars(statement))
