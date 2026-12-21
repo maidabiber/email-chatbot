@@ -3,8 +3,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.user import UserCreate, UserResponse
-from app.services.user_service import create_user, get_user_by_id
+from app.schemas.user import UserCreate, UserResponse, UserUpdate
+from app.services.user_service import create_user, get_user_by_id, update_user
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -43,3 +43,20 @@ def get_user(
         )
 
     return user
+
+
+@router.patch("/{user_id}", response_model=UserResponse)
+def edit_user(
+    user_id: int,
+    user_data: UserUpdate,
+    db: Session = Depends(get_db)
+):
+    user = get_user_by_id(db, user_id)
+
+    if user is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found."
+        )
+
+    return update_user(db, user, user_data)
