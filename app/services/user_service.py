@@ -39,6 +39,15 @@ def get_user_by_id(db: Session, user_id: int) -> User | None:
     return db.scalar(statement)
 
 
+def get_deleted_user_by_id(db: Session, user_id: int) -> User | None:
+    statement = select(User).where(
+        User.id == user_id,
+        User.deleted_at.is_not(None)
+    )
+
+    return db.scalar(statement)
+
+
 def update_user(
     db: Session,
     user: User,
@@ -65,3 +74,17 @@ def soft_delete_user(db: Session, user: User) -> None:
     except Exception:
         db.rollback()
         raise
+
+
+def restore_user(db: Session, user: User) -> User:
+    user.deleted_at = None
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    db.refresh(user)
+
+    return user

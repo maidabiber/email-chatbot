@@ -6,7 +6,9 @@ from app.database import get_db
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
 from app.services.user_service import (
     create_user,
+    get_deleted_user_by_id,
     get_user_by_id,
+    restore_user,
     soft_delete_user,
     update_user,
 )
@@ -84,3 +86,19 @@ def delete_user(
         )
 
     soft_delete_user(db, user)
+
+
+@router.patch("/{user_id}/restore", response_model=UserResponse)
+def restore_deleted_user(
+    user_id: int,
+    db: Session = Depends(get_db)
+):
+    user = get_deleted_user_by_id(db, user_id)
+
+    if user is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Deleted user not found."
+        )
+
+    return restore_user(db, user)
