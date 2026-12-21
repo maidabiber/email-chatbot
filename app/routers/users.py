@@ -10,6 +10,7 @@ from app.services.email_account_service import (
     create_email_account,
     get_email_accounts_by_user_id,
 )
+from app.services.oauth_session_service import protect_google_profile
 from app.services.user_service import (
     create_user,
     get_deleted_user_by_id,
@@ -45,7 +46,8 @@ def register_user(
 @router.get("/{user_id}", response_model=UserResponse)
 def get_user(
     user_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _owner: None = Depends(protect_google_profile)
 ):
     user = get_user_by_id(db, user_id)
 
@@ -62,7 +64,8 @@ def get_user(
 def edit_user(
     user_id: int,
     user_data: UserUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _owner: None = Depends(protect_google_profile)
 ):
     user = get_user_by_id(db, user_id)
 
@@ -81,7 +84,8 @@ def edit_user(
 )
 def delete_user(
     user_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _owner: None = Depends(protect_google_profile)
 ):
     user = get_user_by_id(db, user_id)
 
@@ -97,7 +101,8 @@ def delete_user(
 @router.patch("/{user_id}/restore", response_model=UserResponse)
 def restore_deleted_user(
     user_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _owner: None = Depends(protect_google_profile)
 ):
     user = get_deleted_user_by_id(db, user_id)
 
@@ -118,7 +123,8 @@ def restore_deleted_user(
 def add_email_account(
     user_id: int,
     account_data: EmailAccountCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _owner: None = Depends(protect_google_profile)
 ):
     try:
         account = create_email_account(db, user_id, account_data)
@@ -143,7 +149,8 @@ def add_email_account(
 )
 def list_email_accounts(
     user_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _owner: None = Depends(protect_google_profile)
 ):
     if get_user_by_id(db, user_id) is None:
         raise HTTPException(

@@ -1,38 +1,92 @@
+import os
 from pathlib import Path
 
+import requests
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+from google.auth.transport.requests import Request as GoogleRequest
+from google.oauth2 import id_token
 from google_auth_oauthlib.flow import Flow
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.models import EmailAccount, User
 
 CREDENTIALS_PATH = Path(__file__).resolve().parents[2] / "credentials.json"
-
-SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly"
-]
-
+LOGIN_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
+GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 REDIRECT_URI = "http://127.0.0.1:8000/auth/google/callback"
 
 
-def generate_authorization_url() -> tuple[str, str, str]:
-    flow = Flow.from_client_secrets_file(
+def make_flow(connect: bool, verifier: str | None = None) -> Flow:
+    return Flow.from_client_secrets_file(
         str(CREDENTIALS_PATH),
-        scopes=SCOPES,
+        scopes=[GMAIL_SCOPE] if connect else LOGIN_SCOPES,
         redirect_uri=REDIRECT_URI,
-        autogenerate_code_verifier=True
+        code_verifier=verifier,
+        autogenerate_code_verifier=verifier is None,
     )
 
-    authorization_url, state = flow.authorization_url(
-        access_type="offline"
+
+def generate_authorization_url(connect: bool, nonce: str) -> tuple[str, str, str]:
+    flow = make_flow(connect)
+    if connect:
+        url, state = flow.authorization_url(access_type="offline", prompt="consent")
+    else:
+        url, state = flow.authorization_url(access_type="online", nonce=nonce)
+    return url, state, flow.code_verifier
+
+
+def exchange_authorization_code(code: str, session: dict) -> dict:
+    flow = make_flow(session["connect"], session["code_verifier"])
+    tokens = flow.fetch_token(code=code, timeout=10)
+    if session["connect"]:
+        return tokens
+
+    claims = id_token.verify_oauth2_token(
+        tokens["id_token"], GoogleRequest(), audience=flow.client_config["client_id"]
     )
+    if (claims.get("email_verified") is not True or not claims.get("email")
+            or not claims.get("sub") or claims.get("nonce") != session["nonce"]):
+        raise HTTPException(403, "Could not verify Google identity.")
+    return claims
 
-    return authorization_url, state, flow.code_verifier
+
+def sign_in(db: Session, claims: dict) -> User:
+    user = db.scalar(select(User).where(User.google_sub == claims["sub"]))
+    if user is not None:
+        if user.deleted_at is not None:
+            raise HTTPException(403, "This profile is inactive.")
+        return user
+
+    email = claims["email"]
+    if db.scalar(select(User.id).where(User.email == email)) is not None:
+        raise HTTPException(409, "This email belongs to an existing profile.")
+    user = User(email=email, google_sub=claims["sub"], name=email.split("@")[0][:100])
+    db.add(user)
+    db.commit()
+    return user
 
 
-def exchange_authorization_code(code: str, code_verifier: str) -> None:
-    flow = Flow.from_client_secrets_file(
-        str(CREDENTIALS_PATH),
-        scopes=SCOPES,
-        redirect_uri=REDIRECT_URI,
-        code_verifier=code_verifier,
-        autogenerate_code_verifier=False,
+def link_gmail(db: Session, user: User, tokens: dict) -> EmailAccount:
+    if not tokens.get("refresh_token"):
+        raise HTTPException(400, "Google did not issue a refresh token. Reconnect Gmail.")
+    response = requests.get(
+        "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        timeout=10,
+        allow_redirects=False,
     )
-    flow.fetch_token(code=code, timeout=10)
+    response.raise_for_status()
+    address = response.json()["emailAddress"]
+    account = db.scalar(select(EmailAccount).where(EmailAccount.email_address == address))
+    if account is None:
+        account = EmailAccount(user_id=user.id, email_address=address, provider="gmail")
+        db.add(account)
+    elif account.user_id != user.id or account.provider.lower() != "gmail":
+        raise HTTPException(409, "This address is already linked.")
+
+    cipher = Fernet(os.environ["GMAIL_TOKEN_KEY"])
+    account.encrypted_refresh_token = cipher.encrypt(tokens["refresh_token"].encode())
+    db.commit()
+    return account

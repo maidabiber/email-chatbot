@@ -27,6 +27,8 @@ class EmailAccount(Base):
 
     provider: Mapped[str] = mapped_column(String(50))
 
+    encrypted_refresh_token: Mapped[bytes | None] = mapped_column(deferred=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now()
