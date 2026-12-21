@@ -1,7 +1,9 @@
 import os
+import ssl
 from pathlib import Path
 
 import requests
+import truststore
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from google.auth.transport.requests import Request as GoogleRequest
@@ -16,6 +18,20 @@ CREDENTIALS_PATH = Path(__file__).resolve().parents[2] / "credentials.json"
 LOGIN_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 REDIRECT_URI = "http://127.0.0.1:8000/auth/google/callback"
+
+
+class GoogleHTTPSAdapter(requests.adapters.HTTPAdapter):
+    """Use the operating system trust store for Google service requests."""
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["ssl_context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        super().init_poolmanager(*args, **kwargs)
+
+
+def google_session() -> requests.Session:
+    session = requests.Session()
+    session.mount("https://", GoogleHTTPSAdapter())
+    return session
 
 
 def make_flow(connect: bool, verifier: str | None = None) -> Flow:
@@ -39,13 +55,26 @@ def generate_authorization_url(connect: bool, nonce: str) -> tuple[str, str, str
 
 def exchange_authorization_code(code: str, session: dict) -> dict:
     flow = make_flow(session["connect"], session["code_verifier"])
-    tokens = flow.fetch_token(code=code, timeout=10)
+    with flow.oauth2session as oauth:
+        oauth.mount("https://", GoogleHTTPSAdapter())
+        try:
+            tokens = flow.fetch_token(code=code, timeout=10)
+        except Warning as exc:
+            # Google can return both names for the same email permission.
+            scopes = set(getattr(exc, "new_scope", []))
+            if session["connect"] or scopes not in (
+                {"openid", "email"}, {*LOGIN_SCOPES, "email"}
+            ):
+                raise
+            tokens = exc.token
     if session["connect"]:
         return tokens
 
-    claims = id_token.verify_oauth2_token(
-        tokens["id_token"], GoogleRequest(), audience=flow.client_config["client_id"]
-    )
+    with google_session() as http:
+        claims = id_token.verify_oauth2_token(
+            tokens["id_token"], GoogleRequest(session=http),
+            audience=flow.client_config["client_id"],
+        )
     if (claims.get("email_verified") is not True or not claims.get("email")
             or not claims.get("sub") or claims.get("nonce") != session["nonce"]):
         raise HTTPException(403, "Could not verify Google identity.")
@@ -71,12 +100,13 @@ def sign_in(db: Session, claims: dict) -> User:
 def link_gmail(db: Session, user: User, tokens: dict) -> EmailAccount:
     if not tokens.get("refresh_token"):
         raise HTTPException(400, "Google did not issue a refresh token. Reconnect Gmail.")
-    response = requests.get(
-        "https://gmail.googleapis.com/gmail/v1/users/me/profile",
-        headers={"Authorization": f"Bearer {tokens['access_token']}"},
-        timeout=10,
-        allow_redirects=False,
-    )
+    with google_session() as http:
+        response = http.get(
+            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+            timeout=10,
+            allow_redirects=False,
+        )
     response.raise_for_status()
     address = response.json()["emailAddress"]
     account = db.scalar(select(EmailAccount).where(EmailAccount.email_address == address))

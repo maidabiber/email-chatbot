@@ -68,10 +68,11 @@ class GoogleOAuthTests(TestCase):
         self.assertEqual(self.storage.set.call_args.kwargs["ex"], 600)
         return params["state"][0]
 
-    def mock_tokens(self):
+    def mock_tokens(self, scope=None):
         response = Response()
         response.status_code = 200
         response._content = json.dumps({
+            **({"scope": scope} if scope else {}),
             "access_token": "fake-token", "id_token": "fake-id",
             "refresh_token": "fake-refresh", "token_type": "Bearer",
         }).encode()
@@ -138,7 +139,7 @@ class GoogleOAuthTests(TestCase):
         profile = self.client.get("/auth/google/me").json()
         self.assertEqual(profile["email"], "alice@example.com")
         self.assertNotIn("google_sub", profile)
-        with patch.object(google_oauth_service.requests, "get") as gmail:
+        with patch.object(google_oauth_service.requests.Session, "get") as gmail:
             gmail.return_value.json.return_value = {"emailAddress": "alice@gmail.com"}
             response = self.client.get(self.callback, params=self.connect_params())
             self.assertEqual(response.status_code, 200, response.text)
@@ -179,3 +180,16 @@ class GoogleOAuthTests(TestCase):
         params = {"state": self.login(), "code": "test"}
         self.assertEqual(self.client.get(self.callback, params=params).status_code, 409)
         self.assertIsNone(self.db.scalar(select(User)).google_sub)
+
+
+    def test_google_email_scope_alias(self):
+        self.mock_tokens("openid email https://www.googleapis.com/auth/userinfo.email")
+        params = {"state": self.login(), "code": "test"}
+        self.assertEqual(self.client.get(self.callback, params=params).status_code, 200)
+        self.identity.assert_called_once()
+
+    def test_unexpected_scope_is_rejected(self):
+        self.mock_tokens("openid email unexpected")
+        params = {"state": self.login(), "code": "test"}
+        self.assertEqual(self.client.get(self.callback, params=params).status_code, 502)
+        self.identity.assert_not_called()
