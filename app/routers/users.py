@@ -4,7 +4,12 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
-from app.services.user_service import create_user, get_user_by_id, update_user
+from app.services.user_service import (
+    create_user,
+    get_user_by_id,
+    soft_delete_user,
+    update_user,
+)
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -60,3 +65,22 @@ def edit_user(
         )
 
     return update_user(db, user, user_data)
+
+
+@router.delete(
+    "/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_user(
+    user_id: int,
+    db: Session = Depends(get_db)
+):
+    user = get_user_by_id(db, user_id)
+
+    if user is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found."
+        )
+
+    soft_delete_user(db, user)

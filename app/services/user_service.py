@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,7 +31,12 @@ def create_user(db: Session, user_data: UserCreate) -> User:
 
 
 def get_user_by_id(db: Session, user_id: int) -> User | None:
-    return db.get(User, user_id)
+    statement = select(User).where(
+        User.id == user_id,
+        User.deleted_at.is_(None)
+    )
+
+    return db.scalar(statement)
 
 
 def update_user(
@@ -48,3 +55,13 @@ def update_user(
     db.refresh(user)
 
     return user
+
+
+def soft_delete_user(db: Session, user: User) -> None:
+    user.deleted_at = datetime.now(timezone.utc)
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
