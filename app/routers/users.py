@@ -3,7 +3,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.schemas.email_account import EmailAccountCreate, EmailAccountResponse
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
+from app.services.email_account_service import (
+    EmailAccountAlreadyExistsError,
+    create_email_account,
+)
 from app.services.user_service import (
     create_user,
     get_deleted_user_by_id,
@@ -102,3 +107,30 @@ def restore_deleted_user(
         )
 
     return restore_user(db, user)
+
+
+@router.post(
+    "/{user_id}/email-accounts",
+    response_model=EmailAccountResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def add_email_account(
+    user_id: int,
+    account_data: EmailAccountCreate,
+    db: Session = Depends(get_db)
+):
+    try:
+        account = create_email_account(db, user_id, account_data)
+    except EmailAccountAlreadyExistsError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc)
+        ) from exc
+
+    if account is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found."
+        )
+
+    return account
