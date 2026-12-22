@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -47,12 +47,22 @@ def list_saved_messages(
     account_id: int | None,
     limit: int,
     offset: int,
+    search: str | None = None,
 ) -> list[EmailMessage]:
     statement = select(EmailMessage).join(EmailMessage.account).where(
         EmailAccount.user_id == user_id
     )
     if account_id is not None:
         statement = statement.where(EmailMessage.email_account_id == account_id)
+
+    if search:
+        statement = statement.where(
+            or_(
+                EmailMessage.subject.icontains(search, autoescape=True),
+                EmailMessage.sender.icontains(search, autoescape=True),
+                EmailMessage.snippet.icontains(search, autoescape=True),
+            )
+        )
 
     statement = statement.order_by(
         EmailMessage.received_at.desc(), EmailMessage.id.desc()
