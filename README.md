@@ -48,6 +48,10 @@ In the same browser, open [Swagger UI](http://127.0.0.1:8000/docs) and run `POST
 
 This is a manual import of up to ten recent inbox previews. PostgreSQL stores the Gmail ID, sender, subject, timestamp and snippet in plain text. Repeating the request skips duplicates per account. It does not retrieve older pages, store attachments or remove saved previews when messages disappear from Gmail. `GET /gmail/messages` still reads directly from Gmail without saving.
 
+## Read saved previews
+
+Open [GET /emails](http://127.0.0.1:8000/emails) after signing in. This reads local previews across your accounts without contacting Gmail. Results are ordered by receipt time, then local ID, newest first. Use `account_id` to filter, `limit` (1–100, default 10) for page size and `offset` (default 0) to skip rows. For example, `/emails?limit=10&offset=10` retrieves the second page. An empty result returns `[]`.
+
 ## Try the API
 
 Open [Swagger UI](http://127.0.0.1:8000/docs). Expand **POST /chat**, select **Try it out**, enter the following JSON, and select **Execute**.

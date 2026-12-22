@@ -1,7 +1,8 @@
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import EmailMessage
+from app.models import EmailAccount, EmailMessage
 from app.schemas.gmail import GmailMessage
 
 
@@ -37,3 +38,23 @@ def save_messages(
         raise
 
     return len(inserted_ids)
+
+
+def list_saved_messages(
+    db: Session,
+    *,
+    user_id: int,
+    account_id: int | None,
+    limit: int,
+    offset: int,
+) -> list[EmailMessage]:
+    statement = select(EmailMessage).join(EmailMessage.account).where(
+        EmailAccount.user_id == user_id
+    )
+    if account_id is not None:
+        statement = statement.where(EmailMessage.email_account_id == account_id)
+
+    statement = statement.order_by(
+        EmailMessage.received_at.desc(), EmailMessage.id.desc()
+    ).limit(limit).offset(offset)
+    return list(db.scalars(statement))

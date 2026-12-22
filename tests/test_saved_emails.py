@@ -1,0 +1,63 @@
+from datetime import datetime, timezone
+from unittest import TestCase
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+from app.models import EmailAccount, EmailMessage, User
+from app.services import oauth_session_service
+
+
+class SavedEmailTests(TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite://", poolclass=StaticPool,
+                               connect_args={"check_same_thread": False})
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine)
+        db = self.enterContext(Session(engine))
+        app.dependency_overrides[get_db] = lambda: db
+        self.addCleanup(app.dependency_overrides.pop, get_db)
+        self.client = self.enterContext(TestClient(app))
+        self.login = self.enterContext(patch.object(
+            oauth_session_service.client, "get", return_value="1"
+        ))
+        self.client.cookies.set("app_session", "test")
+        self.enterContext(patch("requests.adapters.HTTPAdapter.send",
+                                side_effect=AssertionError("Unexpected HTTP request")))
+        for uid in (1, 2, 3):
+            db.add(User(id=uid, name="Test", google_sub=str(uid), email=f"{uid}@example.com"))
+        for aid, uid in [(1, 1), (2, 1), (3, 2)]:
+            db.add(EmailAccount(id=aid, user_id=uid, provider="gmail",
+                                email_address=f"account{aid}@example.com"))
+        for mid, aid, day in [(1, 1, 2), (2, 2, 2), (3, 1, 1), (4, 3, 3)]:
+            db.add(EmailMessage(
+                id=mid, email_account_id=aid, gmail_message_id=str(mid),
+                received_at=datetime(2026, 1, day, tzinfo=timezone.utc),
+                subject="Test", sender="sender@example.com", snippet="Preview",
+            ))
+        db.commit()
+
+    def test_owner_and_order(self):
+        response = self.client.get("/emails")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual([m["id"] for m in response.json()], [2, 1, 3])
+        self.assertEqual(self.client.get("/emails?account_id=3").json(), [])
+        self.login.return_value = "3"
+        self.assertEqual(self.client.get("/emails").json(), [])
+
+    def test_filter_and_pagination(self):
+        result = self.client.get("/emails?account_id=1&limit=1&offset=1")
+        self.assertEqual([m["id"] for m in result.json()], [3])
+        self.assertEqual(self.client.get("/emails?offset=3").json(), [])
+
+    def test_login_and_validation(self):
+        for query in ("limit=0", "limit=101", "offset=-1", "account_id=0"):
+            self.assertEqual(self.client.get("/emails?" + query).status_code, 422)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/emails").status_code, 401)
