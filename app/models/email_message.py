@@ -27,5 +27,6 @@ class EmailMessage(Base):
     sender: Mapped[str] = mapped_column(Text)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     snippet: Mapped[str] = mapped_column(Text)
+    body: Mapped[str | None] = mapped_column(Text, deferred=True)
 
     account: Mapped["EmailAccount"] = relationship(back_populates="messages")
