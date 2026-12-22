@@ -34,11 +34,18 @@ class SavedEmailTests(TestCase):
         for aid, uid in [(1, 1), (2, 1), (3, 2)]:
             db.add(EmailAccount(id=aid, user_id=uid, provider="gmail",
                                 email_address=f"account{aid}@example.com"))
+        previews = {
+            1: ("Interview invitation", "hr@example.com", "Bring your CV"),
+            2: ("Schedule", "interviews@example.com", "Meeting at noon"),
+            3: ("Reminder", "team@example.com", "Interview tomorrow"),
+            4: ("Private interview", "other@example.com", "Confidential"),
+        }
         for mid, aid, day in [(1, 1, 2), (2, 2, 2), (3, 1, 1), (4, 3, 3)]:
+            subject, sender, snippet = previews[mid]
             db.add(EmailMessage(
                 id=mid, email_account_id=aid, gmail_message_id=str(mid),
                 received_at=datetime(2026, 1, day, tzinfo=timezone.utc),
-                subject="Test", sender="sender@example.com", snippet="Preview",
+                subject=subject, sender=sender, snippet=snippet,
             ))
         db.commit()
 
@@ -55,6 +62,33 @@ class SavedEmailTests(TestCase):
         result = self.client.get("/emails?account_id=1&limit=1&offset=1")
         self.assertEqual([m["id"] for m in result.json()], [3])
         self.assertEqual(self.client.get("/emails?offset=3").json(), [])
+
+    def test_search_matches_each_field_and_only_owned_messages(self):
+        for query, expected in [
+            ("  INVITATION ", [1]),
+            ("interviews@", [2]),
+            ("tomorrow", [3]),
+            ("interview", [2, 1, 3]),
+            ("confidential", []),
+        ]:
+            with self.subTest(query=query):
+                result = self.client.get("/emails", params={"q": query})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual([m["id"] for m in result.json()], expected)
+
+    def test_search_before_pagination_with_account_filter(self):
+        result = self.client.get("/emails?q=team&account_id=1&limit=1")
+        self.assertEqual([m["id"] for m in result.json()], [3])
+        self.assertEqual(self.client.get("/emails?q=team&account_id=2").json(), [])
+
+    def test_search_treats_sql_wildcards_as_text(self):
+        for query in ("%", "_"):
+            self.assertEqual(self.client.get("/emails", params={"q": query}).json(), [])
+
+    def test_invalid_search(self):
+        for query in ("", "   ", "a" * 201):
+            result = self.client.get("/emails", params={"q": query})
+            self.assertEqual(result.status_code, 422)
 
     def test_login_and_validation(self):
         for query in ("limit=0", "limit=101", "offset=-1", "account_id=0"):
