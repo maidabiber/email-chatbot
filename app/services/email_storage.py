@@ -1,4 +1,4 @@
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -78,3 +78,27 @@ def get_saved_message(
         EmailAccount.user_id == user_id,
     )
     return db.scalar(statement)
+
+
+def save_message_body(
+    db: Session, *, user_id: int, email_id: int, account_id: int, gmail_id: str, body: str
+) -> bool:
+    """Recheck ownership after the Gmail request before saving the text."""
+    statement = (
+        update(EmailMessage)
+        .where(
+            EmailMessage.id == email_id,
+            EmailMessage.email_account_id == account_id,
+            EmailMessage.gmail_message_id == gmail_id,
+            EmailMessage.account.has(EmailAccount.user_id == user_id),
+        )
+        .values(body=body.replace("\x00", ""))
+        .returning(EmailMessage.id)
+    )
+    try:
+        saved_id = db.scalar(statement)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return saved_id is not None

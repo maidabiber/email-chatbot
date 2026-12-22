@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from unittest import TestCase
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -140,3 +141,43 @@ class SavedEmailTests(TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/emails/1/body").status_code, 401)
         auth.assert_not_called()
+
+
+    @patch("app.routers.emails.fetch_message_body")
+    def test_save_refresh_and_read_local_text(self, fetch):
+        path = "/emails/2/body"
+        local = path + "?source=local"
+        fetch.return_value = "Live"
+        self.assertEqual(self.client.get(path).json()["body"], "Live")
+        self.assertEqual(self.client.get(local).status_code, 404)
+        for text in ("Stored text", "", "Updated text"):
+            fetch.return_value = text
+            result = self.client.post(path)
+            self.assertEqual(result.status_code, 204, result.text)
+            fetch.assert_called_with(b"token-2", "gmail-2")
+            fetch.reset_mock()
+            response = self.client.get(local)
+            self.assertEqual(response.json(), {"id": 2, "body": text})
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertNotIn("body", self.client.get("/emails/2").json())
+            self.assertNotIn("body", self.client.get("/emails").json()[0])
+            fetch.assert_not_called()
+
+        fetch.side_effect = HTTPException(504, "Gmail timed out.")
+        self.assertEqual(self.client.post(path).status_code, 504)
+        self.assertEqual(self.client.get(local).json()["body"], "Updated text")
+
+    @patch("app.routers.emails.fetch_message_body")
+    def test_body_storage_is_private(self, fetch):
+        self.login.return_value = "2"
+        fetch.return_value = "Private"
+        self.assertEqual(self.client.post("/emails/4/body").status_code, 204)
+        fetch.reset_mock()
+        self.login.return_value = "1"
+        path = "/emails/4/body"
+        self.assertEqual(self.client.get(path + "?source=local").status_code, 404)
+        self.assertEqual(self.client.post(path).status_code, 404)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post(path).status_code, 401)
+        self.assertEqual(self.client.get(path + "?source=local").status_code, 401)
+        fetch.assert_not_called()
