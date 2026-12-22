@@ -54,6 +54,8 @@ Open [GET /emails](http://127.0.0.1:8000/emails) after signing in. This reads lo
 
 Use `/emails?q=interview` to search the subject, sender or snippet of saved messages. The search ignores case and surrounding whitespace and treats `%` and `_` as literal characters. Omit `q` to list all previews. Empty, whitespace-only or over 200-character queries return HTTP 422. Filters apply before pagination, for example `/emails?q=interview&account_id=1&limit=5`.
 
+Open `GET /emails/{email_id}` with the local `id` returned by `GET /emails` (for example, `/emails/2`). This returns one saved preview, including its snippet, without fetching the full body from Gmail. Missing messages and messages outside your accounts both return HTTP 404.
+
 ## Try the API
 
 Open [Swagger UI](http://127.0.0.1:8000/docs). Expand **POST /chat**, select **Try it out**, enter the following JSON, and select **Execute**.

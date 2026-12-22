@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
 from app.schemas.email_message import EmailMessageResponse
-from app.services.email_storage import list_saved_messages
+from app.services.email_storage import get_saved_message, list_saved_messages
 from app.services.oauth_session_service import current_user
 
 router = APIRouter(prefix="/emails", tags=["Emails"])
@@ -30,3 +30,19 @@ def list_emails(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/{email_id}", response_model=EmailMessageResponse)
+def get_email(
+    response: Response,
+    email_id: int = Path(gt=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Read one saved preview by its local ID."""
+    message = get_saved_message(db, user_id=user.id, email_id=email_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="Email not found.")
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return message
