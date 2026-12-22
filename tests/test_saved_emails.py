@@ -33,6 +33,7 @@ class SavedEmailTests(TestCase):
             db.add(User(id=uid, name="Test", google_sub=str(uid), email=f"{uid}@example.com"))
         for aid, uid in [(1, 1), (2, 1), (3, 2)]:
             db.add(EmailAccount(id=aid, user_id=uid, provider="gmail",
+                                encrypted_refresh_token=f"token-{aid}".encode(),
                                 email_address=f"account{aid}@example.com"))
         previews = {
             1: ("Interview invitation", "hr@example.com", "Bring your CV"),
@@ -116,3 +117,26 @@ class SavedEmailTests(TestCase):
             self.assertEqual(self.client.get(f"/emails/{value}").status_code, 422)
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/emails/1").status_code, 401)
+
+    def test_body_uses_linked_account_and_gmail_id(self):
+        with patch("app.services.email_body.authorize_gmail") as auth, \
+                patch("app.services.email_body.fetch_json") as fetch:
+            fetch.return_value = {"payload": {
+                "mimeType": "text/plain", "body": {"data": "RnVsbCB0ZXh0"},
+            }}
+            response = self.client.get("/emails/2/body")
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), {"id": 2, "body": "Full text"})
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(auth.call_args.args[1], b"token-2")
+            self.assertTrue(fetch.call_args.args[1].endswith("/messages/gmail-2"))
+            self.assertEqual(fetch.call_args.args[2]["format"], "full")
+
+    @patch("app.services.email_body.authorize_gmail")
+    def test_body_checks_access_before_contacting_google(self, auth):
+        for mid in (4, 999):
+            self.assertEqual(self.client.get(f"/emails/{mid}/body").status_code, 404)
+        self.assertEqual(self.client.get("/emails/0/body").status_code, 422)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/emails/1/body").status_code, 401)
+        auth.assert_not_called()

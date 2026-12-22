@@ -13,3 +13,8 @@ class EmailMessageResponse(BaseModel):
     sender: str
     received_at: datetime
     snippet: str
+
+
+class EmailBodyResponse(BaseModel):
+    id: int
+    body: str
