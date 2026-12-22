@@ -8,13 +8,13 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from requests import Response, Timeout
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.main import app
-from app.models import EmailAccount, User
+from app.models import EmailAccount, EmailMessage, User
 from app.services import gmail_access, oauth_session_service
 
 
@@ -146,3 +146,48 @@ class InboxTests(TestCase):
             result = self.client.get("/gmail/messages")
         self.assertEqual(result.status_code, 503)
         self.send.assert_not_called()
+
+    def test_sync_is_idempotent(self):
+        self.assertEqual(self.client.get("/gmail/messages").status_code, 200)
+        self.assertIsNone(self.db.scalar(select(EmailMessage)))
+        for expected in [
+            {"fetched": 2, "saved": 2, "skipped": 0},
+            {"fetched": 2, "saved": 0, "skipped": 2},
+        ]:
+            result = self.client.post("/gmail/sync")
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json(), expected)
+        self.items = ["2", "3"]
+        self.assertEqual(self.client.post("/gmail/sync").json(),
+                         {"fetched": 2, "saved": 1, "skipped": 1})
+        rows = self.db.scalars(select(EmailMessage)).all()
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(row.email_account_id == 1 for row in rows))
+
+    def test_sync_access_control(self):
+        self.account(3, 1)
+        for url, status in [("/gmail/sync", 400), ("/gmail/sync?account_id=2", 404),
+                            ("/gmail/sync?account_id=0", 422)]:
+            self.assertEqual(self.client.post(url).status_code, status)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post("/gmail/sync").status_code, 401)
+        self.send.assert_not_called()
+
+    def test_sync_empty_and_selected_account(self):
+        self.account(3, 1)
+        self.items = []
+        path = "/gmail/sync?account_id=3"
+        self.assertEqual(self.client.post(path).json(), {"fetched": 0, "saved": 0, "skipped": 0})
+        self.items = ["1"]
+        self.assertEqual(self.client.post(path).json()["saved"], 1)
+        self.assertEqual(self.db.scalar(select(EmailMessage.email_account_id)), 3)
+
+    def test_failed_fetch_does_not_write_a_partial_batch(self):
+        def fail_second(request, **kwargs):
+            if urlsplit(request.url).path.endswith("/messages/2"):
+                raise Timeout()
+            return self.reply(request, **kwargs)
+
+        self.send.side_effect = fail_second
+        self.assertEqual(self.client.post("/gmail/sync").status_code, 504)
+        self.assertIsNone(self.db.scalar(select(EmailMessage)))

@@ -42,6 +42,12 @@ If you have multiple linked accounts, find your user ID with `GET /auth/google/m
 
 An empty inbox returns `[]`. Sign in again after a 401. If Google revoked authorization, reconnect Gmail. Run `python -m unittest discover` to test with simulated Google responses.
 
+## Save inbox previews
+
+In the same browser, open [Swagger UI](http://127.0.0.1:8000/docs) and run `POST /gmail/sync`. Use the optional `account_id` to select a linked account. The response counts fetched, saved and skipped messages.
+
+This is a manual import of up to ten recent inbox previews. PostgreSQL stores the Gmail ID, sender, subject, timestamp and snippet in plain text. Repeating the request skips duplicates per account. It does not retrieve older pages, store attachments or remove saved previews when messages disappear from Gmail. `GET /gmail/messages` still reads directly from Gmail without saving.
+
 ## Try the API
 
 Open [Swagger UI](http://127.0.0.1:8000/docs). Expand **POST /chat**, select **Try it out**, enter the following JSON, and select **Execute**.
