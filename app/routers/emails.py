@@ -3,8 +3,10 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
-from app.schemas.email_message import EmailMessageResponse
+from app.schemas.email_message import EmailBodyResponse, EmailMessageResponse
+from app.services.email_body import fetch_message_body
 from app.services.email_storage import get_saved_message, list_saved_messages
+from app.services.gmail_access import select_account
 from app.services.oauth_session_service import current_user
 
 router = APIRouter(prefix="/emails", tags=["Emails"])
@@ -46,3 +48,24 @@ def get_email(
 
     response.headers["Cache-Control"] = "private, no-store"
     return message
+
+
+@router.get("/{email_id}/body", response_model=EmailBodyResponse)
+def get_email_body(
+    response: Response,
+    email_id: int = Path(gt=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Fetch the message text from the Gmail account that owns the preview."""
+    message = get_saved_message(db, user_id=user.id, email_id=email_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="Email not found.")
+
+    account = select_account(db, user.id, message.email_account_id)
+    token = account.encrypted_refresh_token
+    gmail_id = message.gmail_message_id
+    db.close()  # Release the database connection before calling Gmail.
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return EmailBodyResponse(id=email_id, body=fetch_message_body(token, gmail_id))

@@ -56,6 +56,8 @@ Use `/emails?q=interview` to search the subject, sender or snippet of saved mess
 
 Open `GET /emails/{email_id}` with the local `id` returned by `GET /emails` (for example, `/emails/2`). This returns one saved preview, including its snippet, without fetching the full body from Gmail. Missing messages and messages outside your accounts both return HTTP 404.
 
+Use `GET /emails/{email_id}/body` to read the current message text from its linked Gmail account. For example, `/emails/2/body` returns `{"id": 2, "body": "Meeting at noon"}`. The server prefers plain text, extracts text from HTML when needed and skips file attachments. Messages without readable text return an empty string. Treat the result as untrusted text in the UI. Bodies are not stored or searched. This request requires a live Gmail connection and returns HTTP 404 if the message is no longer available.
+
 ## Try the API
 
 Open [Swagger UI](http://127.0.0.1:8000/docs). Expand **POST /chat**, select **Try it out**, enter the following JSON, and select **Execute**.
