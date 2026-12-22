@@ -43,7 +43,7 @@ class SavedEmailTests(TestCase):
         for mid, aid, day in [(1, 1, 2), (2, 2, 2), (3, 1, 1), (4, 3, 3)]:
             subject, sender, snippet = previews[mid]
             db.add(EmailMessage(
-                id=mid, email_account_id=aid, gmail_message_id=str(mid),
+                id=mid, email_account_id=aid, gmail_message_id=f"gmail-{mid}",
                 received_at=datetime(2026, 1, day, tzinfo=timezone.utc),
                 subject=subject, sender=sender, snippet=snippet,
             ))
@@ -95,3 +95,24 @@ class SavedEmailTests(TestCase):
             self.assertEqual(self.client.get("/emails?" + query).status_code, 422)
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/emails").status_code, 401)
+
+    def test_get_saved_preview_by_local_id(self):
+        response = self.client.get("/emails/2")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.json()["id"], 2)
+        self.assertEqual(response.json()["gmail_message_id"], "gmail-2")
+        self.assertEqual(response.json()["subject"], "Schedule")
+        self.assertEqual(response.json()["snippet"], "Meeting at noon")
+
+    def test_other_users_message_looks_missing(self):
+        for email_id in (4, 999):
+            response = self.client.get(f"/emails/{email_id}")
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.json(), {"detail": "Email not found."})
+
+    def test_get_saved_preview_requires_login_and_positive_id(self):
+        for value in ("0", "-1", "abc"):
+            self.assertEqual(self.client.get(f"/emails/{value}").status_code, 422)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/emails/1").status_code, 401)

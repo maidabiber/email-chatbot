@@ -68,3 +68,13 @@ def list_saved_messages(
         EmailMessage.received_at.desc(), EmailMessage.id.desc()
     ).limit(limit).offset(offset)
     return list(db.scalars(statement))
+
+
+def get_saved_message(
+    db: Session, *, user_id: int, email_id: int
+) -> EmailMessage | None:
+    statement = select(EmailMessage).join(EmailMessage.account).where(
+        EmailMessage.id == email_id,
+        EmailAccount.user_id == user_id,
+    )
+    return db.scalar(statement)
