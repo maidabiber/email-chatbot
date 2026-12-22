@@ -1,11 +1,13 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User
+from app.models import EmailMessage, User
 from app.schemas.email_message import EmailBodyResponse, EmailMessageResponse
 from app.services.email_body import fetch_message_body
-from app.services.email_storage import get_saved_message, list_saved_messages
+from app.services.email_storage import get_saved_message, list_saved_messages, save_message_body
 from app.services.gmail_access import select_account
 from app.services.oauth_session_service import current_user
 
@@ -34,38 +36,67 @@ def list_emails(
     )
 
 
-@router.get("/{email_id}", response_model=EmailMessageResponse)
-def get_email(
-    response: Response,
+def owned_message(
     email_id: int = Path(gt=0),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-):
-    """Read one saved preview by its local ID."""
+) -> EmailMessage:
     message = get_saved_message(db, user_id=user.id, email_id=email_id)
     if message is None:
         raise HTTPException(status_code=404, detail="Email not found.")
+    return message
 
+
+@router.get("/{email_id}", response_model=EmailMessageResponse)
+def get_email(response: Response, message: EmailMessage = Depends(owned_message)):
+    """Read one saved preview by its local ID."""
     response.headers["Cache-Control"] = "private, no-store"
     return message
+
+
+def read_from_gmail(db: Session, user_id: int, message: EmailMessage) -> str:
+    account = select_account(db, user_id, message.email_account_id)
+    token = account.encrypted_refresh_token
+    gmail_id = message.gmail_message_id
+    db.close()  # Release the database connection before calling Gmail.
+    return fetch_message_body(token, gmail_id)
 
 
 @router.get("/{email_id}/body", response_model=EmailBodyResponse)
 def get_email_body(
     response: Response,
-    email_id: int = Path(gt=0),
+    source: Literal["gmail", "local"] = "gmail",
+    message: EmailMessage = Depends(owned_message),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Fetch the message text from the Gmail account that owns the preview."""
-    message = get_saved_message(db, user_id=user.id, email_id=email_id)
-    if message is None:
-        raise HTTPException(status_code=404, detail="Email not found.")
-
-    account = select_account(db, user.id, message.email_account_id)
-    token = account.encrypted_refresh_token
-    gmail_id = message.gmail_message_id
-    db.close()  # Release the database connection before calling Gmail.
-
+    """Read live Gmail text or explicitly request the saved copy."""
     response.headers["Cache-Control"] = "private, no-store"
-    return EmailBodyResponse(id=email_id, body=fetch_message_body(token, gmail_id))
+    if source == "local":
+        body = message.body
+        if body is None:
+            raise HTTPException(404, "Email body has not been saved.")
+    else:
+        body = read_from_gmail(db, user.id, message)
+    return EmailBodyResponse(id=message.id, body=body)
+
+
+@router.post("/{email_id}/body", status_code=204)
+def store_email_body(
+    message: EmailMessage = Depends(owned_message),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Fetch and save or refresh the text of one Gmail message."""
+    user_id = user.id
+    body = read_from_gmail(db, user_id, message)
+    saved = save_message_body(
+        db,
+        user_id=user_id,
+        email_id=message.id,
+        account_id=message.email_account_id,
+        gmail_id=message.gmail_message_id,
+        body=body,
+    )
+    if not saved:
+        raise HTTPException(404, "Email not found.")

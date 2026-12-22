@@ -56,7 +56,16 @@ Use `/emails?q=interview` to search the subject, sender or snippet of saved mess
 
 Open `GET /emails/{email_id}` with the local `id` returned by `GET /emails` (for example, `/emails/2`). This returns one saved preview, including its snippet, without fetching the full body from Gmail. Missing messages and messages outside your accounts both return HTTP 404.
 
-Use `GET /emails/{email_id}/body` to read the current message text from its linked Gmail account. For example, `/emails/2/body` returns `{"id": 2, "body": "Meeting at noon"}`. The server prefers plain text, extracts text from HTML when needed and skips file attachments. Messages without readable text return an empty string. Treat the result as untrusted text in the UI. Bodies are not stored or searched. This request requires a live Gmail connection and returns HTTP 404 if the message is no longer available.
+Use `GET /emails/{email_id}/body` to read the current message text from its linked Gmail account. For example, `/emails/2/body` returns `{"id": 2, "body": "Meeting at noon"}`. The server prefers plain text, extracts text from HTML when needed and skips file attachments. Messages without readable text return an empty string. Treat the result as untrusted text in the UI. This GET does not save the body. This request requires a live Gmail connection and returns HTTP 404 if the message is no longer available.
+
+## Save a single email body
+
+Run `python -m alembic upgrade head` before using body storage. Existing previews start with no saved text.
+
+- `POST /emails/{email_id}/body` fetches the text from Gmail and stores it in PostgreSQL, returning HTTP 204. A successful repeat replaces the saved copy. Failed fetches leave it unchanged.
+- `GET /emails/{email_id}/body?source=local` reads only the saved copy. HTTP 404 means no copy is available. A saved empty message returns HTTP 200 with an empty body string.
+
+Saved text is stored in plain text and remains local even if the message disappears from Gmail. Preview sync and search do not fetch or search full bodies.
 
 ## Try the API
 
