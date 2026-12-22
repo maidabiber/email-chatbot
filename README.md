@@ -34,6 +34,14 @@ Open [Sign in](http://127.0.0.1:8000/auth/google/login) in a browser, then [Conn
 
 Use `GET /auth/google/me` to check your profile. `POST /auth/google/logout` ends the login session. It does not revoke Google's grant. Legacy profiles created through `POST /users` do not have Google authentication. Keep this development server on loopback.
 
+## Preview your Gmail inbox
+
+After connecting Gmail, open [GET /gmail/messages](http://127.0.0.1:8000/gmail/messages) in the same browser. Returns up to ten inbox messages, newest first, with an ID, subject, sender, UTC timestamp and snippet. Message content is not saved to the database.
+
+If you have multiple linked accounts, find your user ID with `GET /auth/google/me`, then check `GET /users/{user_id}/email-accounts`. Specify the connected account ID, for example `GET /gmail/messages?account_id=2`. Manually added addresses without OAuth credentials cannot read Gmail.
+
+An empty inbox returns `[]`. Sign in again after a 401. If Google revoked authorization, reconnect Gmail. Run `python -m unittest discover` to test with simulated Google responses.
+
 ## Try the API
 
 Open [Swagger UI](http://127.0.0.1:8000/docs). Expand **POST /chat**, select **Try it out**, enter the following JSON, and select **Execute**.
