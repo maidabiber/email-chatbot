@@ -9,3 +9,9 @@ class GmailMessage(BaseModel):
     sender: str
     date: datetime
     snippet: str
+
+
+class SyncResult(BaseModel):
+    fetched: int
+    saved: int
+    skipped: int
