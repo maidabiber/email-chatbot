@@ -2,7 +2,7 @@
 
 A FastAPI backend for a planned Gmail assistant. The goal is to answer questions about emails and attachments and link each answer to its source.
 
-**Current behavior:** The chat endpoint validates a question and echoes it back. It does not access Gmail, store messages, or call an AI model. No API keys are needed.
+Sign in with Google and link Gmail separately. The chat endpoint still echoes questions. This project is for local development.
 
 ## Run locally
 
@@ -12,15 +12,27 @@ Use Python 3.13. From the project root in Windows PowerShell, create a virtual e
 py -3.13 -m venv .venv
 ```
 
-Activate the environment, install the dependencies, and start the development server.
+Create a local `.env` file with `POSTGRES_PASSWORD` and `GMAIL_TOKEN_KEY`. Generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` after installing dependencies. Keep the key private and stable across restarts.
+
+Enable the Gmail API and download your Google web OAuth client configuration to `credentials.json` in the project root. Register `http://127.0.0.1:8000/auth/google/callback` as the redirect URI. Add your test account to the OAuth audience.
+
+Start Docker Desktop, then run the following commands. PostgreSQL uses local port 5432 and Redis uses local port 6380.
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
+docker compose up -d db redis
+python -m alembic upgrade head
+python -m uvicorn app.main:app --reload --no-access-log
 ```
 
 In a new terminal, activate the environment again. Repeat the install step when requirements change. Press Ctrl+C to stop the server.
+
+## Google sign-in
+
+Open [Sign in](http://127.0.0.1:8000/auth/google/login) in a browser, then [Connect Gmail](http://127.0.0.1:8000/auth/google/connect) in the same browser. Only connect accounts you control. Gmail access is read-only. The app stores an encrypted refresh token in PostgreSQL. Redis holds one-time OAuth sessions for 10 minutes and login sessions for one hour.
+
+Use `GET /auth/google/me` to check your profile. `POST /auth/google/logout` ends the login session. It does not revoke Google's grant. Legacy profiles created through `POST /users` do not have Google authentication. Keep this development server on loopback.
 
 ## Try the API
 
