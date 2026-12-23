@@ -115,3 +115,9 @@ Run `python -m alembic upgrade head`. After signing in, choose the part ID from 
 - For example, `GET /emails/2/attachments/1/text?source=local` reads saved pages for part 1 of email 2. Missing copies return 404 and non-PDF files return 415 for text requests.
 
 The database stores the original bytes, metadata and PDF text without application-level encryption. Only save files you intend to retain. Removing a Gmail message does not remove its local copy. Deleting the local parent message row cascades to its attachments.
+
+## Preview text chunks
+
+Use `GET /emails/2/chunks` for the saved email body or `GET /emails/2/chunks?part_id=1.2` for a saved PDF. Replace the example IDs with your local email ID and attachment part ID. Missing copies return 404. Non-PDF attachments return 415. Blank sources return an empty list.
+
+Each chunk includes its email ID, optional attachment part ID and page number, and zero-based character offsets. The end offset is exclusive. Offsets restart on every PDF page. Chunks contain up to 1,000 characters with up to 120 characters of overlap. The preview is computed locally on demand without storing chunks, generating embeddings or calling Gmail.
