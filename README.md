@@ -97,3 +97,7 @@ A missing or numeric `question` returns HTTP 422. To check whether the server is
 | `app/services/chat_service.py` | Generates the placeholder reply. |
 
 Keep credentials, tokens, and personal email exports out of Git.
+
+## Gmail attachments
+
+`GET /emails/{email_id}/attachments` lists files in a linked message. Each item includes `part_id`, `filename`, `mime_type` and `size_bytes`. Inline resources are skipped. The list is empty when there are no files. The service reads the Gmail payload on demand without storing files.
