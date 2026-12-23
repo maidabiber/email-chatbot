@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 from app.main import app
 from app.models import EmailAccount, EmailMessage, User
+from app.schemas.email_message import AttachmentInfo
 from app.services import oauth_session_service
 
 
@@ -269,3 +270,51 @@ class SavedEmailTests(TestCase):
         self.assertIn("no-store", response.headers["cache-control"])
         self.assertEqual(response.json()[0], {"page": 1, "text": "Invoice 123"})
         download.assert_called_once_with(b"token-2", "gmail-2", "1")
+
+    @patch("app.routers.emails.download_attachment")
+    def test_saved_pdf_round_trip_and_failed_refresh(self, download):
+        from tests.test_pdf_text import sample_pdf
+
+        files = "/emails/2/attachments"
+        path = files + "/1.2"
+        data = sample_pdf()
+        info = AttachmentInfo(part_id="1.2", filename="note.pdf",
+                              mime_type="application/pdf", size_bytes=len(data))
+        download.return_value = (info, data)
+        self.assertEqual(self.client.get(files + "?source=local").json(), [])
+        self.assertEqual(self.client.get(path + "/text?source=local").status_code, 404)
+        self.assertEqual(self.client.post(path).status_code, 204)
+        download.assert_called_once_with(b"token-2", "gmail-2", "1.2")
+        download.return_value = (info, b"%PDF-broken")
+        self.assertEqual(self.client.post(path).status_code, 422)
+        download.reset_mock()
+        with patch("app.routers.emails.attachment_source", side_effect=AssertionError), \
+                patch("app.routers.emails.extract_pdf_pages", side_effect=AssertionError):
+            self.assertEqual(self.client.get(files + "?source=local").json(), [info.model_dump()])
+            result = self.client.get(path + "/download?source=local")
+            self.assertEqual(result.content, data)
+            self.assertIn("no-store", result.headers["cache-control"])
+            pages = self.client.get(path + "/text?source=local").json()
+            self.assertEqual(pages, [{"page": 1, "text": "Invoice 123"}, {"page": 2, "text": ""}])
+        download.assert_not_called()
+
+    @patch("app.routers.emails.download_attachment")
+    def test_local_attachment_refresh_and_isolation(self, download):
+        info = AttachmentInfo(part_id="1", filename="note.txt", mime_type="text/plain", size_bytes=3)
+        for mid, data in [(1, b"old"), (2, b"two"), (1, b"new")]:
+            download.return_value = (info, data)
+            self.assertEqual(self.client.post(f"/emails/{mid}/attachments/1").status_code, 204)
+        for mid, data in [(1, b"new"), (2, b"two")]:
+            path = f"/emails/{mid}/attachments"
+            self.assertEqual(len(self.client.get(path + "?source=local").json()), 1)
+            self.assertEqual(self.client.get(path + "/1/download?source=local").content, data)
+            self.assertEqual(self.client.get(path + "/1/text?source=local").status_code, 415)
+
+        download.reset_mock()
+        self.login.return_value = "2"
+        self.assertEqual(self.client.post("/emails/1/attachments/1").status_code, 404)
+        for suffix in ("", "/1/download", "/1/text"):
+            self.assertEqual(self.client.get("/emails/1/attachments" + suffix + "?source=local").status_code, 404)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post("/emails/1/attachments/1").status_code, 401)
+        download.assert_not_called()

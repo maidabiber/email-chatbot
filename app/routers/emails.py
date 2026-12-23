@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import EmailMessage, User
 from app.schemas.email_message import AttachmentInfo, EmailBodyResponse, EmailMessageResponse, PdfPage
+from app.services.attachment_storage import save_file, saved_file, saved_files
 from app.services.attachments import download_attachment, list_attachments
 from app.services.email_body import fetch_message_body
 from app.services.email_storage import get_saved_message, list_saved_messages, save_message_body
@@ -105,34 +106,58 @@ def store_email_body(
         raise HTTPException(404, "Email not found.")
 
 
-def attachment_source(
-    message: EmailMessage = Depends(owned_message),
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-) -> tuple[bytes, str]:
-    account = select_account(db, user.id, message.email_account_id)
+def attachment_source(db: Session, user_id: int, message: EmailMessage) -> tuple[bytes, str]:
+    account = select_account(db, user_id, message.email_account_id)
     source = (account.encrypted_refresh_token, message.gmail_message_id)
     db.close()
     return source
 
 
+@router.post("/{email_id}/attachments/{part_id}", status_code=204)
+def store_attachment(
+    part_id: str,
+    message: EmailMessage = Depends(owned_message),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Save or replace a local file, extracting PDF pages before saving."""
+    user_id = user.id
+    source = attachment_source(db, user_id, message)
+    info, content = download_attachment(*source, part_id)
+    is_pdf = content.startswith(b"%PDF-") or info.mime_type.lower() == "application/pdf"
+    pages = extract_pdf_pages(content) if is_pdf else None
+    save_file(db, user_id, message, info, content, pages)
+
+
 @router.get("/{email_id}/attachments", response_model=list[AttachmentInfo])
 def get_attachments(
     response: Response,
-    source: tuple[bytes, str] = Depends(attachment_source),
+    source: Literal["gmail", "local"] = "gmail",
+    message: EmailMessage = Depends(owned_message),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
-    """List files in one Gmail message without saving them."""
+    """List Gmail attachments or locally saved copies."""
     response.headers["Cache-Control"] = "private, no-store"
-    return list_attachments(*source)
+    if source == "local":
+        return saved_files(db, message.id)
+    return list_attachments(*attachment_source(db, user.id, message))
 
 
 @router.get("/{email_id}/attachments/{part_id}/download", response_class=Response)
 def get_attachment_file(
     part_id: str,
-    source: tuple[bytes, str] = Depends(attachment_source),
+    source: Literal["gmail", "local"] = "gmail",
+    message: EmailMessage = Depends(owned_message),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
-    """Download one file from the selected message."""
-    info, content = download_attachment(*source, part_id)
+    """Download one file from Gmail or local storage."""
+    if source == "local":
+        info = saved_file(db, message.id, part_id)
+        content = info.content
+    else:
+        info, content = download_attachment(*attachment_source(db, user.id, message), part_id)
     name = info.filename.replace("\\", "/").split("/")[-1]
     name = "".join(c for c in name if c.isprintable()).strip(" .") or "attachment"
     return Response(content, media_type="application/octet-stream", headers={
@@ -146,9 +171,17 @@ def get_attachment_file(
 def get_attachment_text(
     response: Response,
     part_id: str,
-    source: tuple[bytes, str] = Depends(attachment_source),
+    source: Literal["gmail", "local"] = "gmail",
+    message: EmailMessage = Depends(owned_message),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
-    """Extract selectable PDF text by page, without OCR or storage."""
-    _, content = download_attachment(*source, part_id)
+    """Read extracted PDF pages from Gmail or local storage."""
     response.headers["Cache-Control"] = "private, no-store"
+    if source == "local":
+        item = saved_file(db, message.id, part_id, text=True)
+        if item.pages is None:
+            raise HTTPException(415, "Only PDF attachments are supported.")
+        return item.pages
+    _, content = download_attachment(*attachment_source(db, user.id, message), part_id)
     return extract_pdf_pages(content)
