@@ -103,3 +103,5 @@ Keep credentials, tokens, and personal email exports out of Git.
 `GET /emails/{email_id}/attachments` lists files in a linked message. Each item includes `part_id`, `filename`, `mime_type` and `size_bytes`. Inline resources are skipped. The list is empty when there are no files. The service reads the Gmail payload on demand without storing files.
 
 `GET /emails/{email_id}/attachments/{part_id}/download` returns a file as a download. Use the part ID from the same message. Files larger than 10 MiB return HTTP 413. Treat filenames and files as untrusted input.
+
+`GET /emails/{email_id}/attachments/{part_id}/text` reads a PDF on demand and returns a list of `page` and `text` values starting at page 1. No OCR is performed. Scanned or blank pages may have empty text. Results are not saved. Limits are 10 MiB, 100 pages, 500,000 characters and 15 seconds of parsing. Encrypted and unreadable PDFs return 422. Non-PDF files return 415.

@@ -6,12 +6,13 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import EmailMessage, User
-from app.schemas.email_message import AttachmentInfo, EmailBodyResponse, EmailMessageResponse
+from app.schemas.email_message import AttachmentInfo, EmailBodyResponse, EmailMessageResponse, PdfPage
 from app.services.attachments import download_attachment, list_attachments
 from app.services.email_body import fetch_message_body
 from app.services.email_storage import get_saved_message, list_saved_messages, save_message_body
 from app.services.gmail_access import select_account
 from app.services.oauth_session_service import current_user
+from app.services.pdf_text import extract_pdf_pages
 
 router = APIRouter(prefix="/emails", tags=["Emails"])
 
@@ -139,3 +140,15 @@ def get_attachment_file(
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}",
         "X-Content-Type-Options": "nosniff",
     })
+
+
+@router.get("/{email_id}/attachments/{part_id}/text", response_model=list[PdfPage])
+def get_attachment_text(
+    response: Response,
+    part_id: str,
+    source: tuple[bytes, str] = Depends(attachment_source),
+):
+    """Extract selectable PDF text by page, without OCR or storage."""
+    _, content = download_attachment(*source, part_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return extract_pdf_pages(content)

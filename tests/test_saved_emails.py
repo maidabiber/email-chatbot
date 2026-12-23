@@ -255,3 +255,17 @@ class SavedEmailTests(TestCase):
         self.assertEqual(self.client.get("/emails/2/attachments/large/download").status_code, 404)
         self.assertEqual(self.client.get("/emails/4/attachments/1/download").status_code, 404)
         self.assertEqual(fetch.call_count, 4)
+
+    @patch("app.routers.emails.download_attachment")
+    def test_pdf_text_access(self, download):
+        from tests.test_pdf_text import sample_pdf
+
+        path = "/emails/2/attachments/1/text"
+        self.assertEqual(self.client.get("/emails/4/attachments/1/text").status_code, 404)
+        download.assert_not_called()
+        download.return_value = (None, sample_pdf())
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.json()[0], {"page": 1, "text": "Invoice 123"})
+        download.assert_called_once_with(b"token-2", "gmail-2", "1")

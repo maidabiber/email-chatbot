@@ -12,3 +12,4 @@ redis==8.2.1
 cryptography==51.0.1
 requests==2.34.2
 truststore==0.10.5
+pypdf==7.4.2
