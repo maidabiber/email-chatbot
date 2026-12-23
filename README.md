@@ -104,4 +104,14 @@ Keep credentials, tokens, and personal email exports out of Git.
 
 `GET /emails/{email_id}/attachments/{part_id}/download` returns a file as a download. Use the part ID from the same message. Files larger than 10 MiB return HTTP 413. Treat filenames and files as untrusted input.
 
-`GET /emails/{email_id}/attachments/{part_id}/text` reads a PDF on demand and returns a list of `page` and `text` values starting at page 1. No OCR is performed. Scanned or blank pages may have empty text. Results are not saved. Limits are 10 MiB, 100 pages, 500,000 characters and 15 seconds of parsing. Encrypted and unreadable PDFs return 422. Non-PDF files return 415.
+`GET /emails/{email_id}/attachments/{part_id}/text` reads a PDF on demand and returns a list of `page` and `text` values starting at page 1. No OCR is performed. Scanned or blank pages may have empty text. This GET does not save results. Limits are 10 MiB, 100 pages, 500,000 characters and 15 seconds of parsing. Encrypted and unreadable PDFs return 422. Non-PDF files return 415.
+
+## Save an attachment locally
+
+Run `python -m alembic upgrade head`. After signing in, choose the part ID from the attachment list.
+
+- `POST /emails/{email_id}/attachments/{part_id}` saves one file in PostgreSQL and returns HTTP 204. PDF text is extracted by page before saving. A failed download or extraction leaves any previous copy intact.
+- Add `?source=local` to the attachment list, download or text GET routes to read only saved copies. The default source is Gmail. Local reads still require a signed-in session and ownership of the message.
+- For example, `GET /emails/2/attachments/1/text?source=local` reads saved pages for part 1 of email 2. Missing copies return 404 and non-PDF files return 415 for text requests.
+
+The database stores the original bytes, metadata and PDF text without application-level encryption. Only save files you intend to retain. Removing a Gmail message does not remove its local copy. Deleting the local parent message row cascades to its attachments.
