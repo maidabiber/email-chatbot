@@ -25,3 +25,8 @@ class AttachmentInfo(BaseModel):
     filename: str
     mime_type: str
     size_bytes: int = Field(ge=0)
+
+
+class PdfPage(BaseModel):
+    page: int
+    text: str
