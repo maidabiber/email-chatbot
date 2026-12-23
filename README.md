@@ -101,3 +101,5 @@ Keep credentials, tokens, and personal email exports out of Git.
 ## Gmail attachments
 
 `GET /emails/{email_id}/attachments` lists files in a linked message. Each item includes `part_id`, `filename`, `mime_type` and `size_bytes`. Inline resources are skipped. The list is empty when there are no files. The service reads the Gmail payload on demand without storing files.
+
+`GET /emails/{email_id}/attachments/{part_id}/download` returns a file as a download. Use the part ID from the same message. Files larger than 10 MiB return HTTP 413. Treat filenames and files as untrusted input.
