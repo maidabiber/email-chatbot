@@ -318,3 +318,42 @@ class SavedEmailTests(TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.post("/emails/1/attachments/1").status_code, 401)
         download.assert_not_called()
+
+    @patch("app.routers.emails.fetch_message_body")
+    def test_chunk_preview_reads_only_saved_text(self, fetch):
+        path = "/emails/2/chunks"
+        self.assertEqual(self.client.get(path).status_code, 404)
+        fetch.assert_not_called()
+        fetch.return_value = "Meeting at noon."
+        self.assertEqual(self.client.post("/emails/2/body").status_code, 204)
+        fetch.reset_mock()
+        result = self.client.get(path)
+        self.assertEqual(result.json(), [{
+            "email_id": 2, "part_id": None, "page": None, "start": 0,
+            "end": 16, "text": "Meeting at noon.",
+        }])
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertEqual(self.client.get("/emails/4/chunks").status_code, 404)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(path).status_code, 401)
+        fetch.assert_not_called()
+
+    @patch("app.routers.emails.download_attachment")
+    def test_pdf_chunks_keep_page_and_part_ids(self, download):
+        from app.schemas.email_message import PdfPage
+
+        path = "/emails/2/chunks?part_id=1.2"
+        self.assertEqual(self.client.get(path).status_code, 404)
+        pdf = AttachmentInfo(part_id="1.2", filename="a.pdf",
+                             mime_type="application/pdf", size_bytes=5)
+        download.return_value = (pdf, b"%PDF-")
+        pages = [PdfPage(page=i, text=t) for i, t in enumerate(["One", "", "Three"], 1)]
+        with patch("app.routers.emails.extract_pdf_pages", return_value=pages):
+            self.assertEqual(self.client.post("/emails/2/attachments/1.2").status_code, 204)
+        download.reset_mock()
+        result = self.client.get(path)
+        self.assertEqual([(x["part_id"], x["page"], x["text"]) for x in result.json()],
+                         [("1.2", 1, "One"), ("1.2", 3, "Three")])
+        self.login.return_value = "2"
+        self.assertEqual(self.client.get(path).status_code, 404)
+        download.assert_not_called()

@@ -6,7 +6,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import EmailMessage, User
-from app.schemas.email_message import AttachmentInfo, EmailBodyResponse, EmailMessageResponse, PdfPage
+from app.schemas.email_message import (
+    AttachmentInfo, EmailBodyResponse, EmailMessageResponse, PdfPage, TextChunk,
+)
 from app.services.attachment_storage import save_file, saved_file, saved_files
 from app.services.attachments import download_attachment, list_attachments
 from app.services.email_body import fetch_message_body
@@ -14,6 +16,7 @@ from app.services.email_storage import get_saved_message, list_saved_messages, s
 from app.services.gmail_access import select_account
 from app.services.oauth_session_service import current_user
 from app.services.pdf_text import extract_pdf_pages
+from app.services.text_chunking import chunk_text
 
 router = APIRouter(prefix="/emails", tags=["Emails"])
 
@@ -185,3 +188,29 @@ def get_attachment_text(
         return item.pages
     _, content = download_attachment(*attachment_source(db, user.id, message), part_id)
     return extract_pdf_pages(content)
+
+
+@router.get("/{email_id}/chunks", response_model=list[TextChunk])
+def preview_chunks(
+    response: Response,
+    part_id: str | None = Query(None, min_length=1),
+    message: EmailMessage = Depends(owned_message),
+    db: Session = Depends(get_db),
+):
+    """Preview local email chunks or pass a part ID for a saved PDF."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if part_id is None:
+        if message.body is None:
+            raise HTTPException(404, "Email body has not been saved.")
+        return list(chunk_text(message.body, message.id))
+
+    item = saved_file(db, message.id, part_id, text=True)
+    if item.pages is None:
+        raise HTTPException(415, "Only PDF attachments are supported.")
+    return [
+        chunk
+        for page in item.pages
+        for chunk in chunk_text(
+            page["text"], message.id, part_id=part_id, page=page["page"]
+        )
+    ]

@@ -30,3 +30,12 @@ class AttachmentInfo(BaseModel):
 class PdfPage(BaseModel):
     page: int
     text: str
+
+
+class TextChunk(BaseModel):
+    email_id: int
+    part_id: str | None
+    page: int | None
+    start: int
+    end: int
+    text: str
