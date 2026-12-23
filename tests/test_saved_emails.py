@@ -181,3 +181,47 @@ class SavedEmailTests(TestCase):
         self.assertEqual(self.client.post(path).status_code, 401)
         self.assertEqual(self.client.get(path + "?source=local").status_code, 401)
         fetch.assert_not_called()
+
+    @patch("app.services.attachments.authorize_gmail")
+    @patch("app.services.attachments.fetch_json")
+    def test_list_nested_attachments(self, fetch, authorize):
+        file = {"filename": "report.pdf", "mimeType": "application/pdf",
+                "body": {"size": 1024, "attachmentId": "internal"}}
+        fetch.return_value = {"payload": {"parts": [
+            {"mimeType": "text/plain", "body": {"size": 20}},
+            {"parts": [
+                {**file, "partId": "1.1"},
+                {**file, "partId": "1.2"},
+                {**file, "partId": "1.3", "headers": [
+                    {"name": "Content-Disposition", "value": "inline"}]},
+            ]},
+        ]}}
+        response = self.client.get("/emails/2/attachments")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.json(), [
+            {"part_id": key, "filename": "report.pdf",
+             "mime_type": "application/pdf", "size_bytes": 1024}
+            for key in ("1.1", "1.2")
+        ])
+        self.assertEqual(authorize.call_args.args[1], b"token-2")
+        self.assertTrue(fetch.call_args.args[1].endswith("/messages/gmail-2"))
+        self.assertEqual(fetch.call_count, 1)
+
+    @patch("app.services.attachments.authorize_gmail")
+    @patch("app.services.attachments.fetch_json")
+    def test_empty_and_missing_attachment_list(self, fetch, authorize):
+        path = "/emails/2/attachments"
+        fetch.return_value = {"payload": {"mimeType": "text/plain"}}
+        self.assertEqual(self.client.get(path).json(), [])
+        fetch.return_value = {}
+        self.assertEqual(self.client.get(path).status_code, 404)
+        fetch.return_value = {"payload": {"filename": "bad.pdf"}}
+        self.assertEqual(self.client.get(path).status_code, 502)
+
+    @patch("app.services.attachments.authorize_gmail")
+    def test_attachment_access_requires_ownership(self, authorize):
+        self.assertEqual(self.client.get("/emails/4/attachments").status_code, 404)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/emails/2/attachments").status_code, 401)
+        authorize.assert_not_called()

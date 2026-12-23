@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EmailMessageResponse(BaseModel):
@@ -18,3 +18,10 @@ class EmailMessageResponse(BaseModel):
 class EmailBodyResponse(BaseModel):
     id: int
     body: str
+
+
+class AttachmentInfo(BaseModel):
+    part_id: str
+    filename: str
+    mime_type: str
+    size_bytes: int = Field(ge=0)

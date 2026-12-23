@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import EmailMessage, User
-from app.schemas.email_message import EmailBodyResponse, EmailMessageResponse
+from app.schemas.email_message import AttachmentInfo, EmailBodyResponse, EmailMessageResponse
+from app.services.attachments import list_attachments
 from app.services.email_body import fetch_message_body
 from app.services.email_storage import get_saved_message, list_saved_messages, save_message_body
 from app.services.gmail_access import select_account
@@ -100,3 +101,24 @@ def store_email_body(
     )
     if not saved:
         raise HTTPException(404, "Email not found.")
+
+
+def attachment_source(
+    message: EmailMessage = Depends(owned_message),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> tuple[bytes, str]:
+    account = select_account(db, user.id, message.email_account_id)
+    source = (account.encrypted_refresh_token, message.gmail_message_id)
+    db.close()
+    return source
+
+
+@router.get("/{email_id}/attachments", response_model=list[AttachmentInfo])
+def get_attachments(
+    response: Response,
+    source: tuple[bytes, str] = Depends(attachment_source),
+):
+    """List files in one Gmail message without saving them."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return list_attachments(*source)
