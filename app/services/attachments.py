@@ -1,3 +1,4 @@
+import base64
 from email.message import Message
 from urllib.parse import quote
 
@@ -45,3 +46,38 @@ def list_attachments(token: bytes, gmail_id: str) -> list[AttachmentInfo]:
     with google_session() as http:
         authorize_gmail(http, token)
         return [info for info, _ in message_files(http, url)]
+
+
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+
+def download_attachment(token: bytes, gmail_id: str, part_id: str) -> tuple[AttachmentInfo, bytes]:
+    """Resolve the part inside this message before requesting any file bytes."""
+    url = f"{MESSAGES_URL}/{quote(gmail_id, safe='')}"
+    with google_session() as http:
+        authorize_gmail(http, token)
+        files = message_files(http, url)
+        for info, body in files:
+            if info.part_id == part_id:
+                break
+        else:
+            raise HTTPException(404, "Attachment not found.")
+
+        if info.size_bytes > MAX_ATTACHMENT_BYTES:
+            raise HTTPException(413, "Attachment exceeds 10 MiB.")
+        if body.get("attachmentId"):
+            key = quote(body["attachmentId"], safe="")
+            body = fetch_json(http, f"{url}/attachments/{key}", {"fields": "data"})
+            if body == {} and info.size_bytes:
+                raise HTTPException(404, "Attachment not found.")
+
+    encoded = body.get("data", "" if not info.size_bytes else None)
+    if not isinstance(encoded, str) or len(encoded) > 4 * ((info.size_bytes + 2) // 3):
+        raise HTTPException(502, "Invalid attachment data from Gmail.")
+    try:
+        content = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
+    except ValueError:
+        raise HTTPException(502, "Invalid attachment data from Gmail.") from None
+    if len(content) != info.size_bytes:
+        raise HTTPException(502, "Incomplete attachment from Gmail.")
+    return info, content

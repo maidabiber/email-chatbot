@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.orm import Session
@@ -6,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import EmailMessage, User
 from app.schemas.email_message import AttachmentInfo, EmailBodyResponse, EmailMessageResponse
-from app.services.attachments import list_attachments
+from app.services.attachments import download_attachment, list_attachments
 from app.services.email_body import fetch_message_body
 from app.services.email_storage import get_saved_message, list_saved_messages, save_message_body
 from app.services.gmail_access import select_account
@@ -122,3 +123,19 @@ def get_attachments(
     """List files in one Gmail message without saving them."""
     response.headers["Cache-Control"] = "private, no-store"
     return list_attachments(*source)
+
+
+@router.get("/{email_id}/attachments/{part_id}/download", response_class=Response)
+def get_attachment_file(
+    part_id: str,
+    source: tuple[bytes, str] = Depends(attachment_source),
+):
+    """Download one file from the selected message."""
+    info, content = download_attachment(*source, part_id)
+    name = info.filename.replace("\\", "/").split("/")[-1]
+    name = "".join(c for c in name if c.isprintable()).strip(" .") or "attachment"
+    return Response(content, media_type="application/octet-stream", headers={
+        "Cache-Control": "private, no-store",
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}",
+        "X-Content-Type-Options": "nosniff",
+    })

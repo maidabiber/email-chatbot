@@ -225,3 +225,33 @@ class SavedEmailTests(TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/emails/2/attachments").status_code, 401)
         authorize.assert_not_called()
+
+    @patch("app.services.attachments.authorize_gmail")
+    @patch("app.services.attachments.fetch_json")
+    def test_download_resolves_external_file_on_owned_message(self, fetch, authorize):
+        fetch.side_effect = [{"payload": {
+            "partId": "0.1", "filename": "../my file\r\n.pdf", "mimeType": "application/pdf",
+            "body": {"attachmentId": "abc/def", "size": 4},
+        }}, {"data": "dGVzdA"}]
+        result = self.client.get("/emails/2/attachments/0.1/download")
+        self.assertEqual(result.content, b"test")
+        self.assertEqual(result.headers["content-disposition"],
+                         "attachment; filename*=UTF-8''my%20file.pdf")
+        self.assertEqual(result.headers["x-content-type-options"], "nosniff")
+        self.assertTrue(fetch.call_args.args[1].endswith("/gmail-2/attachments/abc%2Fdef"))
+
+    @patch("app.services.attachments.authorize_gmail")
+    @patch("app.services.attachments.fetch_json")
+    def test_download_embedded_data_and_size_checks(self, fetch, authorize):
+        path = "/emails/2/attachments/1/download"
+        payload = {"filename": "note.txt", "partId": "1", "mimeType": "text/plain",
+                   "body": {"size": 1, "data": "YQ"}}
+        fetch.return_value = {"payload": payload}
+        self.assertEqual(self.client.get(path).content, b"a")
+        payload["body"] = {"size": 2, "data": "YQ"}
+        self.assertEqual(self.client.get(path).status_code, 502)
+        payload["body"] = {"size": 11000000, "attachmentId": "large"}
+        self.assertEqual(self.client.get(path).status_code, 413)
+        self.assertEqual(self.client.get("/emails/2/attachments/large/download").status_code, 404)
+        self.assertEqual(self.client.get("/emails/4/attachments/1/download").status_code, 404)
+        self.assertEqual(fetch.call_count, 4)
