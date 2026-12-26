@@ -18,7 +18,7 @@ from app.services.embeddings import MODEL_ID, embed
 from app.services.gmail_access import select_account
 from app.services.oauth_session_service import current_user
 from app.services.pdf_text import extract_pdf_pages
-from app.services.text_chunking import chunk_text
+from app.services.vector_storage import local_chunks, matches, saved_vectors, store_vectors
 
 router = APIRouter(prefix="/emails", tags=["Emails"])
 
@@ -192,24 +192,6 @@ def get_attachment_text(
     return extract_pdf_pages(content)
 
 
-def local_chunks(db: Session, message: EmailMessage, part_id: str | None):
-    if part_id is None:
-        if message.body is None:
-            raise HTTPException(404, "Email body has not been saved.")
-        return chunk_text(message.body, message.id)
-
-    item = saved_file(db, message.id, part_id, text=True)
-    if item.pages is None:
-        raise HTTPException(415, "Only PDF attachments are supported.")
-    return (
-        chunk
-        for page in item.pages
-        for chunk in chunk_text(
-            page["text"], message.id, part_id=part_id, page=page["page"]
-        )
-    )
-
-
 @router.get("/{email_id}/chunks", response_model=list[TextChunk])
 def preview_chunks(
     response: Response,
@@ -225,17 +207,42 @@ def preview_chunks(
 @router.get("/{email_id}/embeddings", response_model=list[EmbeddedChunk])
 def preview_embeddings(
     response: Response,
+    source: Literal["preview", "local"] = "preview",
     part_id: str | None = Query(None, min_length=1),
     offset: int = Query(0, ge=0),
     limit: int = Query(1, ge=1, le=8),
     message: EmailMessage = Depends(owned_message),
     db: Session = Depends(get_db),
 ):
-    """Compute local vectors for a small selection of saved chunks."""
+    """Preview chunk vectors or read them from PostgreSQL with source=local."""
     response.headers["Cache-Control"] = "private, no-store"
     chunks = list(islice(local_chunks(db, message, part_id), offset, offset + limit))
+    if source == "local":
+        rows = saved_vectors(db, message.id, part_id, offset, limit)
+        if len(rows) != len(chunks) or any(
+            not matches(row, chunk) for row, chunk in zip(rows, chunks)
+        ):
+            raise HTTPException(404, "Embeddings not saved. Index this source first.")
+        return [
+            EmbeddedChunk(**chunk.model_dump(), model=row.model, embedding=list(row.embedding))
+            for row, chunk in zip(rows, chunks)
+        ]
     db.close()
     return [
         EmbeddedChunk(**chunk.model_dump(), model=MODEL_ID, embedding=embed(chunk.text))
         for chunk in chunks
     ]
+
+
+@router.post("/{email_id}/embeddings")
+def index_embeddings(
+    response: Response,
+    part_id: str | None = Query(None, min_length=1),
+    message: EmailMessage = Depends(owned_message),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Index one saved body or PDF using the local model."""
+    response.headers["Cache-Control"] = "private, no-store"
+    count = store_vectors(db, message, user.id, part_id)
+    return {"email_id": message.id, "part_id": part_id, "model": MODEL_ID, "count": count}

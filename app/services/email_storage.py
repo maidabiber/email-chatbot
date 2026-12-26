@@ -1,8 +1,8 @@
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import EmailAccount, EmailMessage
+from app.models import ChunkVector, EmailAccount, EmailMessage
 from app.schemas.gmail import GmailMessage
 
 
@@ -97,6 +97,10 @@ def save_message_body(
     )
     try:
         saved_id = db.scalar(statement)
+        if saved_id is not None:
+            db.execute(delete(ChunkVector).where(
+                ChunkVector.email_id == email_id, ChunkVector.source_key == ""
+            ))
         db.commit()
     except Exception:
         db.rollback()
