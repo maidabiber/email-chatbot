@@ -13,3 +13,6 @@ cryptography==51.0.1
 requests==2.34.2
 truststore==0.10.5
 pypdf==7.4.2
+numpy==2.5.5
+onnxruntime==1.32.0
+tokenizers==0.22.2
