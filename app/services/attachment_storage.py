@@ -1,8 +1,8 @@
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, undefer
 
-from app.models import EmailAccount, EmailAttachment, EmailMessage
+from app.models import ChunkVector, EmailAccount, EmailAttachment, EmailMessage
 from app.schemas.email_message import AttachmentInfo, PdfPage
 
 
@@ -36,6 +36,9 @@ def save_file(
         )
         if owned_id is None:
             raise HTTPException(404, "Email not found.")
+        db.execute(delete(ChunkVector).where(
+            ChunkVector.email_id == owned_id, ChunkVector.source_key == info.part_id
+        ))
         db.merge(EmailAttachment(
             email_id=owned_id,
             **info.model_dump(),

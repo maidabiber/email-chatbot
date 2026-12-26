@@ -129,3 +129,13 @@ Install the dependencies with `python -m pip install -r requirements.txt`. Run `
 After signing in and saving a body or PDF, use `GET /emails/2/embeddings` or `GET /emails/2/embeddings?part_id=1.2` with your local IDs. This returns one chunk by default. Set `offset` and `limit` (1 to 8) to preview more. Results include the original text, source offsets, model ID and 384 normalized vector coordinates. Treat these responses as private. The preview does not persist vectors.
 
 The encoder uses separate question and passage prefixes. Long inputs are split into token windows and pooled before normalization. Compare unit vectors by dot product. Run `python -m unittest tests.test_embeddings` to try the local ranking example. The model test is skipped until the model is installed.
+
+## Store vectors in PostgreSQL
+
+Compose uses PostgreSQL 17 with pgvector. Run `docker compose up -d db redis` and `python -m alembic upgrade head` to enable the extension and create `chunk_vectors`. Keep the existing PostgreSQL 17 volume.
+
+1. Save the message body or PDF locally and install the local model.
+2. Use `POST /emails/2/embeddings` for a body or `POST /emails/2/embeddings?part_id=1.2` for one PDF. This indexes the entire selected source and returns its chunk count. A blank source produces zero vectors.
+3. Read saved vectors without model inference via `GET /emails/2/embeddings?source=local` or `GET /emails/2/embeddings?source=local&part_id=1.2`. Use the same offset and limit as the preview. The default GET still computes an on-demand preview.
+
+Each row stores a 384-dimensional vector, model identifier and source positions. The original text stays in its source table. Treat stored vectors as private. Indexing an already indexed source reuses matching rows. Saving a new copy of the body or attachment clears only its vectors, so repeat step 2 after a refresh. If the source changes while encoding, retry after HTTP 409. A failed indexing request does not store partial results.

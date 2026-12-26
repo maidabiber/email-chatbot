@@ -390,3 +390,75 @@ class SavedEmailTests(TestCase):
         self.assertEqual(self.client.get(path).status_code, 401)
         encode.assert_called_once_with("tail")
         fetch.assert_not_called()
+
+    @patch("app.services.vector_storage.embed")
+    @patch("app.routers.emails.fetch_message_body")
+    def test_index_and_reuse_body_vectors(self, fetch, encode):
+        fetch.return_value = "a" * 1000 + "tail"
+        encode.return_value = [1.0] + [0.0] * 383
+        self.client.post("/emails/2/body")
+        path = "/emails/2/embeddings"
+        local = path + "?source=local"
+        self.assertEqual(self.client.get(local).status_code, 404)
+        self.assertEqual(self.client.post(path).json()["count"], 2)
+        self.assertEqual(encode.call_count, 2)
+        encode.reset_mock()
+        self.assertEqual(self.client.post(path).json()["count"], 2)
+        result = self.client.get(local + "&offset=1")
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertEqual(result.json()[0]["text"], "tail")
+        self.assertEqual(result.json()[0]["embedding"], encode.return_value)
+        self.login.return_value = "2"
+        self.assertEqual(self.client.post(path).status_code, 404)
+        self.assertEqual(self.client.get(local).status_code, 404)
+        self.login.return_value = "1"
+        fetch.return_value = "b" * 1000 + "test"
+        self.client.post("/emails/2/body")
+        self.assertEqual(self.client.get(local).status_code, 404)
+        encode.assert_not_called()
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post(path).status_code, 401)
+
+    @patch("app.services.vector_storage.embed")
+    @patch("app.routers.emails.download_attachment")
+    def test_pdf_vectors_keep_page_and_expire_on_refresh(self, download, encode):
+        from tests.test_pdf_text import sample_pdf
+
+        data = sample_pdf()
+        info = AttachmentInfo(part_id="1", filename="sample.pdf",
+                              mime_type="application/pdf", size_bytes=len(data))
+        download.return_value = info, data
+        self.assertEqual(self.client.post("/emails/2/attachments/1").status_code, 204)
+        path = "/emails/2/embeddings?part_id=1"
+        encode.return_value = [0.5] * 384
+        self.assertEqual(self.client.post(path).json()["count"], 1)
+        row, = self.client.get(path + "&source=local").json()
+        self.assertEqual((row["page"], row["part_id"]), (1, "1"))
+        self.assertEqual(self.client.get("/emails/2/embeddings?source=local").status_code, 404)
+        self.client.post("/emails/2/attachments/1")
+        self.assertEqual(self.client.get(path + "&source=local").status_code, 404)
+
+    @patch("app.services.vector_storage.embed")
+    @patch("app.routers.emails.fetch_message_body")
+    def test_failed_index_has_no_partial_results(self, fetch, encode):
+        fetch.return_value = "a" * 1200
+        self.client.post("/emails/2/body")
+        encode.side_effect = [[1.0] * 384, HTTPException(503, "Unavailable")]
+        path = "/emails/2/embeddings"
+        self.assertEqual(self.client.post(path).status_code, 503)
+        self.assertEqual(self.client.get(path + "?source=local").status_code, 404)
+
+    @patch("app.services.vector_storage.embed")
+    @patch("app.routers.emails.fetch_message_body")
+    def test_index_does_not_save_vectors_if_text_changes(self, fetch, encode):
+        fetch.return_value = "old"
+        self.client.post("/emails/2/body")
+
+        def change_source(text):
+            fetch.return_value = "new"
+            self.assertEqual(self.client.post("/emails/2/body").status_code, 204)
+            return [0.5] * 384
+
+        encode.side_effect = change_source
+        self.assertEqual(self.client.post("/emails/2/embeddings").status_code, 409)
+        self.assertEqual(self.client.get("/emails/2/embeddings?source=local").status_code, 404)
