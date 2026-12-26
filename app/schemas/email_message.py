@@ -39,3 +39,8 @@ class TextChunk(BaseModel):
     start: int
     end: int
     text: str
+
+
+class EmbeddedChunk(TextChunk):
+    model: str
+    embedding: list[float] = Field(min_length=384, max_length=384)
