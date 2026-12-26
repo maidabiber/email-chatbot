@@ -16,3 +16,4 @@ pypdf==7.4.2
 numpy==2.5.5
 onnxruntime==1.32.0
 tokenizers==0.22.2
+pgvector==0.5.1
