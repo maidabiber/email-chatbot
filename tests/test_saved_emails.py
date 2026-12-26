@@ -354,6 +354,39 @@ class SavedEmailTests(TestCase):
         result = self.client.get(path)
         self.assertEqual([(x["part_id"], x["page"], x["text"]) for x in result.json()],
                          [("1.2", 1, "One"), ("1.2", 3, "Three")])
+        with patch("app.routers.emails.embed", return_value=[0.0] * 384) as encode:
+            preview = self.client.get("/emails/2/embeddings?part_id=1.2&offset=1")
+            chunk, = preview.json()
+            self.assertEqual((chunk["part_id"], chunk["page"]), ("1.2", 3))
+            encode.assert_called_once_with("Three")
         self.login.return_value = "2"
         self.assertEqual(self.client.get(path).status_code, 404)
         download.assert_not_called()
+
+    @patch("app.routers.emails.embed")
+    @patch("app.routers.emails.fetch_message_body")
+    def test_local_embedding_preview(self, fetch, encode):
+        path = "/emails/2/embeddings"
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertEqual(self.client.get(path + "?part_id=bad").status_code, 404)
+        self.assertEqual(self.client.get(path + "?limit=9").status_code, 422)
+        self.assertEqual(self.client.get(path + "?offset=-1").status_code, 422)
+        encode.assert_not_called()
+        fetch.return_value = "a" * 1000 + "tail"
+        self.assertEqual(self.client.post("/emails/2/body").status_code, 204)
+        fetch.reset_mock()
+        encode.return_value = [1.0] + [0.0] * 383
+        result = self.client.get(path + "?offset=1")
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("no-store", result.headers["cache-control"])
+        chunk, = result.json()
+        self.assertEqual(chunk["text"], "tail")
+        self.assertEqual(chunk["start"], 1000)
+        self.assertEqual(len(chunk["embedding"]), 384)
+        self.assertEqual(self.client.get(path + "?offset=2").json(), [])
+        self.login.return_value = "2"
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(path).status_code, 401)
+        encode.assert_called_once_with("tail")
+        fetch.assert_not_called()

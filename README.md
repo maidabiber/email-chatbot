@@ -121,3 +121,11 @@ The database stores the original bytes, metadata and PDF text without applicatio
 Use `GET /emails/2/chunks` for the saved email body or `GET /emails/2/chunks?part_id=1.2` for a saved PDF. Replace the example IDs with your local email ID and attachment part ID. Missing copies return 404. Non-PDF attachments return 415. Blank sources return an empty list.
 
 Each chunk includes its email ID, optional attachment part ID and page number, and zero-based character offsets. The end offset is exclusive. Offsets restart on every PDF page. Chunks contain up to 1,000 characters with up to 120 characters of overlap. The preview is computed locally on demand without storing chunks, generating embeddings or calling Gmail.
+
+## Local embeddings
+
+Install the dependencies with `python -m pip install -r requirements.txt`. Run `python scripts/download_embeddings.py` once to download and verify the quantized [multilingual E5 Small ONNX model](https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78) and tokenizer (about 135 MB). The files stay in `.models/` outside Git. The model runs on the CPU without sending text to a remote service.
+
+After signing in and saving a body or PDF, use `GET /emails/2/embeddings` or `GET /emails/2/embeddings?part_id=1.2` with your local IDs. This returns one chunk by default. Set `offset` and `limit` (1 to 8) to preview more. Results include the original text, source offsets, model ID and 384 normalized vector coordinates. Treat these responses as private. The preview does not persist vectors.
+
+The encoder uses separate question and passage prefixes. Long inputs are split into token windows and pooled before normalization. Compare unit vectors by dot product. Run `python -m unittest tests.test_embeddings` to try the local ranking example. The model test is skipped until the model is installed.

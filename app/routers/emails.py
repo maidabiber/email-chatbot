@@ -1,3 +1,4 @@
+from itertools import islice
 from typing import Literal
 from urllib.parse import quote
 
@@ -7,12 +8,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import EmailMessage, User
 from app.schemas.email_message import (
-    AttachmentInfo, EmailBodyResponse, EmailMessageResponse, PdfPage, TextChunk,
+    AttachmentInfo, EmbeddedChunk, EmailBodyResponse, EmailMessageResponse, PdfPage, TextChunk,
 )
 from app.services.attachment_storage import save_file, saved_file, saved_files
 from app.services.attachments import download_attachment, list_attachments
 from app.services.email_body import fetch_message_body
 from app.services.email_storage import get_saved_message, list_saved_messages, save_message_body
+from app.services.embeddings import MODEL_ID, embed
 from app.services.gmail_access import select_account
 from app.services.oauth_session_service import current_user
 from app.services.pdf_text import extract_pdf_pages
@@ -190,6 +192,24 @@ def get_attachment_text(
     return extract_pdf_pages(content)
 
 
+def local_chunks(db: Session, message: EmailMessage, part_id: str | None):
+    if part_id is None:
+        if message.body is None:
+            raise HTTPException(404, "Email body has not been saved.")
+        return chunk_text(message.body, message.id)
+
+    item = saved_file(db, message.id, part_id, text=True)
+    if item.pages is None:
+        raise HTTPException(415, "Only PDF attachments are supported.")
+    return (
+        chunk
+        for page in item.pages
+        for chunk in chunk_text(
+            page["text"], message.id, part_id=part_id, page=page["page"]
+        )
+    )
+
+
 @router.get("/{email_id}/chunks", response_model=list[TextChunk])
 def preview_chunks(
     response: Response,
@@ -199,18 +219,23 @@ def preview_chunks(
 ):
     """Preview local email chunks or pass a part ID for a saved PDF."""
     response.headers["Cache-Control"] = "private, no-store"
-    if part_id is None:
-        if message.body is None:
-            raise HTTPException(404, "Email body has not been saved.")
-        return list(chunk_text(message.body, message.id))
+    return list(local_chunks(db, message, part_id))
 
-    item = saved_file(db, message.id, part_id, text=True)
-    if item.pages is None:
-        raise HTTPException(415, "Only PDF attachments are supported.")
+
+@router.get("/{email_id}/embeddings", response_model=list[EmbeddedChunk])
+def preview_embeddings(
+    response: Response,
+    part_id: str | None = Query(None, min_length=1),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(1, ge=1, le=8),
+    message: EmailMessage = Depends(owned_message),
+    db: Session = Depends(get_db),
+):
+    """Compute local vectors for a small selection of saved chunks."""
+    response.headers["Cache-Control"] = "private, no-store"
+    chunks = list(islice(local_chunks(db, message, part_id), offset, offset + limit))
+    db.close()
     return [
-        chunk
-        for page in item.pages
-        for chunk in chunk_text(
-            page["text"], message.id, part_id=part_id, page=page["page"]
-        )
+        EmbeddedChunk(**chunk.model_dump(), model=MODEL_ID, embedding=embed(chunk.text))
+        for chunk in chunks
     ]
