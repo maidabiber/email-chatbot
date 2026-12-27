@@ -1,0 +1,102 @@
+"""Opt-in PostgreSQL test. Run with RUN_PGVECTOR_TESTS=1 on a migrated local DB."""
+import os
+from datetime import datetime, timezone
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.database import engine, get_db
+from app.main import app
+from app.models import ChunkVector, EmailAccount, EmailAttachment, EmailMessage, User
+from app.services import oauth_session_service
+from app.services.embeddings import MODEL_ID
+
+
+@skipUnless(os.getenv("RUN_PGVECTOR_TESTS") == "1", "Requires local pgvector")
+class SemanticSearchTests(TestCase):
+    def setUp(self):
+        self.addCleanup(engine.dispose)
+        conn = self.enterContext(engine.connect())
+        transaction = conn.begin()
+        self.addCleanup(transaction.rollback)
+        db = self.enterContext(Session(conn, join_transaction_mode="create_savepoint"))
+        self.db = db
+        app.dependency_overrides[get_db] = lambda: db
+        self.addCleanup(app.dependency_overrides.pop, get_db)
+        self.client = self.enterContext(TestClient(app))
+        self.client.cookies.set("app_session", "test")
+        self.enterContext(patch.object(oauth_session_service.client, "get", return_value="-901"))
+        for uid in (-901, -902):
+            db.add(User(id=uid, name="Test", google_sub=str(uid), email=f"{uid}@example.invalid"))
+        db.flush()
+        for aid, uid in [(2000000001, -901), (2000000002, -901), (2000000003, -902)]:
+            db.add(EmailAccount(id=aid, user_id=uid, provider="gmail",
+                                email_address=f"{aid}@example.invalid"))
+        db.flush()
+        for mid in (-1, -2, -3):
+            db.add(EmailMessage(id=mid, email_account_id=2000000000 - mid, gmail_message_id=str(mid),
+                                received_at=datetime.now(timezone.utc), subject=f"Test {mid}",
+                                sender="test@example.invalid", snippet="", body="Hello team"))
+        db.flush()
+        db.add(EmailAttachment(
+            email_id=-2, part_id="1.2", filename="bill.pdf", mime_type="application/pdf",
+            content=b"sample", size_bytes=6,
+            pages=[{"page": 1, "text": ""}, {"page": 2, "text": "ID: \u010drveni!"}],
+        ))
+        # Both the foreign message and the obsolete model would rank first.
+        for mid, part, model, vector in [
+            (-3, "", MODEL_ID, [1, 0]), (-2, "", "old-model", [1, 0]),
+            (-1, "", MODEL_ID, [0, 1]), (-2, "1.2", MODEL_ID, [0.8, 0.6]),
+        ]:
+            db.add(ChunkVector(
+                email_id=mid, source_key=part, model=model, chunk_index=0,
+                page=2 if part else None, start_offset=4 if part else 0, end_offset=10,
+                embedding=vector + [0] * 382,
+            ))
+        db.commit()
+
+    @patch("app.services.semantic_search.embed", return_value=[1.0] + [0.0] * 383)
+    def test_rank_owned_passages(self, encode):
+        def search(**params):
+            response = self.client.post("/emails/search", json={"question": "  bill  ", **params})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("no-store", response.headers["cache-control"])
+            return response.json()
+
+        pdf, email = search()
+        encode.assert_called_once_with("bill", query=True)
+        self.assertAlmostEqual(pdf["score"], 0.8, places=5)
+        self.assertEqual((pdf["email_id"], pdf["part_id"], pdf["filename"], pdf["page"]),
+                         (-2, "1.2", "bill.pdf", 2))
+        self.assertEqual(pdf["text"], "\u010drveni")
+        self.assertEqual(email["text"], "Hello team")
+        self.assertIsNone(email["part_id"])
+        self.assertEqual(search(limit=1), [pdf])
+        self.assertEqual(search(account_id=2000000001), [email])
+        self.assertEqual(search(account_id=2000000003), [])
+
+    def test_local_model_finds_bill_on_second_pdf_page(self):
+        from app.services.embeddings import MODEL_DIR, embed
+
+        if not (MODEL_DIR / "model_quantized.onnx").is_file():
+            self.skipTest("Requires the local E5 model")
+        db = self.db
+        bill = "Faktura za elektri\u010dnu energiju iznosi 75 KM."
+        meeting = "Sastanak projektnog tima je sutra u deset sati."
+        db.get(EmailMessage, -1).body = meeting
+        db.get(EmailAttachment, (-2, "1.2")).pages = [
+            {"page": 1, "text": ""}, {"page": 2, "text": bill},
+        ]
+        for mid, part, text in [(-1, "", meeting), (-2, "1.2", bill)]:
+            row = db.get(ChunkVector, (mid, part, 0))
+            row.start_offset, row.end_offset = 0, len(text)
+            row.embedding = embed(text)
+        db.commit()
+        result = self.client.post("/emails/search", json={"question": "Koliki je ra\u010dun za struju?"})
+        self.assertEqual(result.status_code, 200, result.text)
+        first, second = result.json()
+        self.assertEqual((first["filename"], first["page"], first["text"]), ("bill.pdf", 2, bill))
+        self.assertEqual(second["text"], meeting)
+        self.assertGreater(first["score"], second["score"])

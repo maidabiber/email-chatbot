@@ -10,6 +10,7 @@ from app.models import EmailMessage, User
 from app.schemas.email_message import (
     AttachmentInfo, EmbeddedChunk, EmailBodyResponse, EmailMessageResponse, PdfPage, TextChunk,
 )
+from app.schemas.search import SearchHit, SearchRequest
 from app.services.attachment_storage import save_file, saved_file, saved_files
 from app.services.attachments import download_attachment, list_attachments
 from app.services.email_body import fetch_message_body
@@ -18,6 +19,7 @@ from app.services.embeddings import MODEL_ID, embed
 from app.services.gmail_access import select_account
 from app.services.oauth_session_service import current_user
 from app.services.pdf_text import extract_pdf_pages
+from app.services.semantic_search import search_passages
 from app.services.vector_storage import local_chunks, matches, saved_vectors, store_vectors
 
 router = APIRouter(prefix="/emails", tags=["Emails"])
@@ -43,6 +45,20 @@ def list_emails(
         limit=limit,
         offset=offset,
     )
+
+
+@router.post("/search", response_model=list[SearchHit])
+def search_emails(
+    request: SearchRequest,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Rank indexed email and PDF passages by similarity to a question."""
+    response.headers["Cache-Control"] = "private, no-store"
+    user_id = user.id
+    db.close()  # Release the login query's connection during CPU inference.
+    return search_passages(db, user_id, request)
 
 
 def owned_message(
