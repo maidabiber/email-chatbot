@@ -1,8 +1,6 @@
 # Email Chatbot frontend
 
-This React and TypeScript starter renders a static welcome screen. Authentication and API requests are not connected yet.
-
-From the repository root with Node.js 24 and npm installed, run
+Start the FastAPI server on 127.0.0.1:8000. From the repository root with Node.js 24 and npm installed, run
 
 ```powershell
 Set-Location frontend
@@ -10,4 +8,6 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open the local URL printed by Vite. Run `npm.cmd run build` to check types and build the production files in `dist/`.
+Open http://127.0.0.1:5173 using the same browser as the API. Vite proxies the profile and chat endpoints during development. Sign in with Google in the separate tab, then return to the app. Connect Gmail and index mail through the API before asking questions.
+
+The API receives only the current question. Conversations stay in memory and disappear on refresh. Run `npm.cmd run build` for type checking and a production build.
