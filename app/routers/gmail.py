@@ -1,13 +1,16 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
-from app.schemas.gmail import GmailMessage, IndexSyncResult, SyncResult
+from app.schemas.gmail import GmailMessage, InboxJob, IndexSyncResult, SyncResult
 from app.services.email_storage import save_messages
 from app.services.gmail_access import select_account
 from app.services.gmail_messages import list_inbox
 from app.services.inbox_indexing import sync_and_index
+from app.services.inbox_jobs import get_job, queue_inbox
 from app.services.oauth_session_service import current_user
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
@@ -58,3 +61,29 @@ def prepare_inbox(
     """Save and index up to ten recent inbox bodies. Attachments are excluded."""
     response.headers["Cache-Control"] = "private, no-store"
     return sync_and_index(db, user.id, account_id)
+
+
+@router.post("/jobs", response_model=InboxJob, status_code=202)
+def start_inbox_job(
+    response: Response,
+    account_id: int | None = Query(None, gt=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Queue a single inbox sync and indexing run."""
+    account = select_account(db, user.id, account_id)
+    job = queue_inbox(user.id, account.id)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Location"] = f"/gmail/jobs/{job.job_id}"
+    return job
+
+
+@router.get("/jobs/{job_id}", response_model=InboxJob)
+def inbox_job_status(
+    job_id: UUID,
+    response: Response,
+    user: User = Depends(current_user),
+):
+    """Read this user's inbox job status and final counts."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return get_job(user.id, job_id)

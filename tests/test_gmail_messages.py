@@ -266,3 +266,36 @@ class InboxTests(TestCase):
         encode.return_value = [0.5] * 384
         result = self.client.post(path).json()
         self.assertEqual((result["saved"], result["bodies_saved"], result["ready"]), (0, 0, 1))
+
+    @patch("app.services.inbox_jobs.run_inbox.apply_async")
+    @patch("app.services.inbox_jobs.jobs")
+    def test_queue_and_read_owned_job(self, jobs, publish):
+        stored = {}
+        jobs.set.side_effect = lambda key, value, **kw: stored.update({key: value})
+        jobs.get.side_effect = stored.get
+        response = self.client.post("/gmail/jobs")
+        self.assertEqual(response.status_code, 202, response.text)
+        job = response.json()
+        path = response.headers["location"]
+        self.assertEqual(path, "/gmail/jobs/" + job["job_id"])
+        self.assertEqual(job["status"], "queued")
+        self.assertEqual(publish.call_args.kwargs["args"], (1, 1))
+        self.assertEqual(publish.call_args.kwargs["task_id"], job["job_id"])
+        self.assertEqual(self.client.get(path).json(), job)
+        with patch.object(oauth_session_service.client, "get", return_value="2"):
+            self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertEqual(self.client.post("/gmail/jobs?account_id=2").status_code, 404)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.post("/gmail/jobs").status_code, 401)
+        publish.assert_called_once()
+        self.send.assert_not_called()
+
+    @patch("app.services.inbox_jobs.jobs")
+    def test_queue_unavailable(self, jobs):
+        from redis.exceptions import RedisError
+
+        jobs.set.side_effect = RedisError("private")
+        response = self.client.post("/gmail/jobs")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("private", response.text)
