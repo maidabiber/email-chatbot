@@ -75,7 +75,9 @@ class InboxTests(TestCase):
                 data = {"messages": [{"id": i} for i in self.items]} if self.items else {}
             else:
                 item = url.path.split("/")[-1]
-                if item == "gone":
+                if params.get("format") == ["full"]:
+                    data = {"payload": {"mimeType": "text/plain", "body": {"data": "SGVsbG8="}}}
+                elif item == "gone":
                     response.status_code = 404
                     data = {}
                 else:
@@ -191,3 +193,76 @@ class InboxTests(TestCase):
         self.send.side_effect = fail_second
         self.assertEqual(self.client.post("/gmail/sync").status_code, 504)
         self.assertIsNone(self.db.scalar(select(EmailMessage)))
+
+    @patch("app.services.vector_storage.embed", return_value=[0.5] * 384)
+    def test_prepare_inbox_resumes_from_previews_and_reuses_vectors(self, encode):
+        self.client.post("/gmail/sync")
+        self.send.reset_mock()
+        path = "/gmail/sync-and-index"
+        result = self.client.post(path)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertEqual(result.json(), {
+            "fetched": 2, "saved": 0, "skipped": 2, "bodies_saved": 2,
+            "ready": 2, "empty": 0, "failed_email_ids": [],
+        })
+        self.assertEqual(encode.call_count, 2)
+        urls = [call.args[0].url for call in self.send.call_args_list]
+        self.assertEqual(sum("oauth2.googleapis.com" in url for url in urls), 1)
+        self.assertEqual(sum("format=full" in url for url in urls), 2)
+        self.send.reset_mock()
+        encode.reset_mock()
+        again = self.client.post(path).json()
+        self.assertEqual((again["bodies_saved"], again["ready"]), (0, 2))
+        self.assertFalse(any("format=full" in call.args[0].url for call in self.send.call_args_list))
+        encode.assert_not_called()
+
+    @patch("app.services.vector_storage.embed", return_value=[0.5] * 384)
+    def test_prepare_inbox_retries_only_missing_work(self, encode):
+        path = "/gmail/sync-and-index"
+
+        def timeout_once(request, **kwargs):
+            if "format=full" in request.url and urlsplit(request.url).path.endswith("/2"):
+                raise Timeout()
+            return self.reply(request, **kwargs)
+
+        self.send.side_effect = timeout_once
+        result = self.client.post(path).json()
+        self.assertEqual((result["saved"], result["ready"]), (2, 1))
+        failed, = result["failed_email_ids"]
+        self.assertEqual(self.db.get(EmailMessage, failed).gmail_message_id, "2")
+        self.send.side_effect = self.reply
+        result = self.client.post(path).json()
+        self.assertEqual((result["bodies_saved"], result["ready"]), (1, 2))
+        self.assertEqual(encode.call_count, 2)
+
+    @patch("app.services.vector_storage.embed")
+    @patch("app.services.inbox_indexing.read_message_body", return_value="")
+    def test_prepare_inbox_empty_body_and_account_isolation(self, read, encode):
+        self.account(3, 1)
+        self.items = ["1"]
+        path = "/gmail/sync-and-index"
+        self.assertEqual(self.client.post(path).status_code, 400)
+        self.assertEqual(self.client.post(path + "?account_id=2").status_code, 404)
+        self.assertEqual(self.client.post(path + "?account_id=0").status_code, 422)
+        self.send.assert_not_called()
+        for aid in (1, 3, 3):
+            result = self.client.post(f"{path}?account_id={aid}").json()
+            self.assertEqual((result["empty"], result["ready"]), (1, 0))
+        self.assertEqual(read.call_count, 2)
+        encode.assert_not_called()
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post(path).status_code, 401)
+
+    @patch("app.services.vector_storage.embed")
+    def test_model_failure_keeps_body_for_retry(self, encode):
+        from fastapi import HTTPException
+
+        self.items = ["1"]
+        path = "/gmail/sync-and-index"
+        encode.side_effect = HTTPException(503, "Model offline")
+        self.assertEqual(self.client.post(path).status_code, 503)
+        encode.side_effect = None
+        encode.return_value = [0.5] * 384
+        result = self.client.post(path).json()
+        self.assertEqual((result["saved"], result["bodies_saved"], result["ready"]), (0, 0, 1))
