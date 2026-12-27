@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
@@ -19,6 +21,19 @@ def search_passages(db: Session, user_id: int, request: SearchRequest) -> list[S
         source, ChunkVector.start_offset + 1,
         ChunkVector.end_offset - ChunkVector.start_offset,
     )
+    # Rerank before LIMIT. Each distinct word contributes at most once, so
+    # repeated boilerplate cannot inflate the score. Preserve raw cosine below.
+    words = dict.fromkeys(re.findall(r"\w+", request.question.lower()))
+    terms = [w for w in words if (len(w) >= 4 or any(c.isdigit() for c in w))
+             and w not in {"what", "which", "when", "where", "from", "about"}]
+    rank = distance
+    for term in terms[:8]:
+        pattern = rf"\m{term}\M"
+        rank = rank - case(
+            (EmailMessage.subject.regexp_match(pattern, flags="i"), 0.04),
+            (snippet.regexp_match(pattern, flags="i"), 0.03),
+            else_=0.0,
+        )
     statement = (
         select(
             ChunkVector.email_id, EmailMessage.subject, EmailAttachment.filename,
@@ -35,7 +50,7 @@ def search_passages(db: Session, user_id: int, request: SearchRequest) -> list[S
             EmailAttachment.part_id == ChunkVector.source_key,
         ))
         .where(EmailAccount.user_id == user_id, ChunkVector.model == MODEL_ID)
-        .order_by(distance, ChunkVector.email_id, ChunkVector.source_key, ChunkVector.chunk_index)
+        .order_by(rank, ChunkVector.email_id, ChunkVector.source_key, ChunkVector.chunk_index)
         .limit(request.limit)
     )
     if request.account_id is not None:
