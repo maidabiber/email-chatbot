@@ -1,8 +1,8 @@
 # Email Chatbot
 
-A FastAPI backend for a planned Gmail assistant. The goal is to answer questions about emails and attachments and link each answer to its source.
+A FastAPI backend for answering questions about indexed Gmail messages and PDFs with local models and source citations.
 
-Sign in with Google and link Gmail separately. The chat endpoint still echoes questions. This project is for local development.
+Sign in with Google and link Gmail separately. This project is for local development.
 
 ## Run locally
 
@@ -67,25 +67,21 @@ Run `python -m alembic upgrade head` before using body storage. Existing preview
 
 Saved text is stored in plain text and remains local even if the message disappears from Gmail. Preview sync and search do not fetch or search full bodies.
 
-## Try the API
+## Ask a question
 
-Open [Swagger UI](http://127.0.0.1:8000/docs). Expand **POST /chat**, select **Try it out**, enter the following JSON, and select **Execute**.
+Install Ollama, download the model with `ollama pull llama3.2:1b` and start Ollama on the same machine. The API uses `http://127.0.0.1:11434/api/chat`. Install the local E5 model as described below. Sign in, save a message body or PDF and index it before asking about it.
 
-```json
-{
-  "question": "Who sent the invoice?"
-}
-```
-
-Expected response (HTTP 200)
+In [Swagger UI](http://127.0.0.1:8000/docs), open `POST /chat` and send a question. Set the optional `account_id` to search only one of your accounts.
 
 ```json
-{
-  "answer": "I received your question: Who sent the invoice?"
-}
+{"question": "How much was the electricity bill?"}
 ```
 
-A missing or numeric `question` returns HTTP 422. To check whether the server is running, open [GET /](http://127.0.0.1:8000/).
+The response contains `answer` and `sources`. When available, one citation includes the email ID, subject, quote and any PDF filename, page and part ID. The API checks up to three indexed passages and uses an initial E5 similarity cutoff of 0.80. An empty sources list means no supported answer was found. The cutoff may miss valid matches. An unavailable local model can return 503.
+
+Questions and retrieved text are processed locally. Treat the answer as a draft and check the quote against the original. Matching a quote and checking numeric strings cannot guarantee factual accuracy. This is a single-turn chat without conversation history.
+
+For a synthetic end-to-end test, enable both `$env:RUN_PGVECTOR_TESTS='1'` and `$env:RUN_OLLAMA_TESTS='1'` in PowerShell and run `python -m unittest tests.test_semantic_search`. The test uses the migrated database, E5 and the local Ollama model.
 
 ## Code structure
 
@@ -94,7 +90,7 @@ A missing or numeric `question` returns HTTP 422. To check whether the server is
 | `app/main.py` | Creates the FastAPI app, registers the chat router, and serves the root endpoint. |
 | `app/routers/chat.py` | Handles POST requests to `/chat`. |
 | `app/schemas/chat.py` | Defines the request and response models. |
-| `app/services/chat_service.py` | Generates the placeholder reply. |
+| `app/services/chat_service.py` | Calls local Ollama and checks citations. |
 
 Keep credentials, tokens, and personal email exports out of Git.
 

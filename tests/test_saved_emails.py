@@ -482,3 +482,18 @@ class SavedEmailTests(TestCase):
         self.assertEqual(user_id, 1)
         self.assertEqual(request.question, "electricity")
         self.assertEqual(request.limit, 5)
+
+    @patch("app.routers.chat.search_passages", return_value=[])
+    def test_chat_checks_account_and_session(self, search):
+        data = {"question": " Total? ", "account_id": 2}
+        result = self.client.post("/chat", json=data)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertEqual(result.json()["sources"], [])
+        _, uid, request = search.call_args.args
+        self.assertEqual((uid, request.question, request.account_id, request.limit), (1, "Total?", 2, 3))
+        for invalid in [{"question": "  "}, {"question": 5}, {**data, "user_id": 2}]:
+            self.assertEqual(self.client.post("/chat", json=invalid).status_code, 422)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post("/chat", json=data).status_code, 401)
+        self.assertEqual(search.call_count, 1)
