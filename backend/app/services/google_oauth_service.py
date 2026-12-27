@@ -1,9 +1,7 @@
 import os
-import ssl
 from pathlib import Path
 
 import requests
-import truststore
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from google.auth.transport.requests import Request as GoogleRequest
@@ -13,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import EmailAccount, User
+from app.services.https import SystemHTTPSAdapter
 
 CREDENTIALS_PATH = Path(__file__).resolve().parents[3] / "credentials.json"
 LOGIN_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
@@ -20,17 +19,9 @@ GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 REDIRECT_URI = "http://127.0.0.1:8000/auth/google/callback"
 
 
-class GoogleHTTPSAdapter(requests.adapters.HTTPAdapter):
-    """Use the operating system trust store for Google service requests."""
-
-    def init_poolmanager(self, *args, **kwargs):
-        kwargs["ssl_context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        super().init_poolmanager(*args, **kwargs)
-
-
 def google_session() -> requests.Session:
     session = requests.Session()
-    session.mount("https://", GoogleHTTPSAdapter())
+    session.mount("https://", SystemHTTPSAdapter())
     return session
 
 
@@ -56,7 +47,7 @@ def generate_authorization_url(connect: bool, nonce: str) -> tuple[str, str, str
 def exchange_authorization_code(code: str, session: dict) -> dict:
     flow = make_flow(session["connect"], session["code_verifier"])
     with flow.oauth2session as oauth:
-        oauth.mount("https://", GoogleHTTPSAdapter())
+        oauth.mount("https://", SystemHTTPSAdapter())
         try:
             tokens = flow.fetch_token(code=code, timeout=10)
         except Warning as exc:
