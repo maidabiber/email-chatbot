@@ -100,3 +100,13 @@ class SemanticSearchTests(TestCase):
         self.assertEqual((first["filename"], first["page"], first["text"]), ("bill.pdf", 2, bill))
         self.assertEqual(second["text"], meeting)
         self.assertGreater(first["score"], second["score"])
+
+        if os.getenv("RUN_OLLAMA_TESTS") == "1":
+            answer = self.client.post("/chat", json={"question": "Koliki je ra\u010dun za struju?"})
+            self.assertEqual(answer.status_code, 200, answer.text)
+            self.assertIn("75", answer.json()["answer"])
+            citation, = answer.json()["sources"]
+            self.assertEqual((citation["filename"], citation["page"]), ("bill.pdf", 2))
+            self.assertIn(citation["quote"], bill)
+            unknown = self.client.post("/chat", json={"question": "What is the flight number?"})
+            self.assertEqual(unknown.json()["sources"], [])
