@@ -1,3 +1,5 @@
 {
-    "python.defaultInterpreterPath": "${workspaceFolder}/.venv"
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+    "python.analysis.extraPaths": ["./backend"],
+    "python.testing.cwd": "${workspaceFolder}/backend"
 }
