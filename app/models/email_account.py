@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from sqlalchemy import DateTime, ForeignKey, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -29,6 +30,9 @@ class EmailAccount(Base):
     provider: Mapped[str] = mapped_column(String(50))
 
     encrypted_refresh_token: Mapped[bytes | None] = mapped_column(deferred=True)
+
+    next_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sync_job_id: Mapped[UUID | None]
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
