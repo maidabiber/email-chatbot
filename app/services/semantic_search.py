@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from app.models import ChunkVector, EmailAccount, EmailAttachment, EmailMessage
 from app.schemas.search import SearchHit, SearchRequest
 from app.services.embeddings import MODEL_ID, embed
-from app.services.job_alerts import hiring_company
 
 
 def search_passages(db: Session, user_id: int, request: SearchRequest) -> list[SearchHit]:
@@ -22,14 +21,19 @@ def search_passages(db: Session, user_id: int, request: SearchRequest) -> list[S
         source, ChunkVector.start_offset + 1,
         ChunkVector.end_offset - ChunkVector.start_offset,
     )
-    # A subject keyword can break a close semantic match without changing the
-    # raw similarity score used by chat for its confidence cutoff.
-    terms = list(dict.fromkeys(re.findall(r"\w{4,}", request.question.lower())))
-    terms = [t for t in terms if t not in {"what", "which", "when", "where", "from", "about"}]
+    # Rerank before LIMIT. Each distinct word contributes at most once, so
+    # repeated boilerplate cannot inflate the score. Preserve raw cosine below.
+    words = dict.fromkeys(re.findall(r"\w+", request.question.lower()))
+    terms = [w for w in words if (len(w) >= 4 or any(c.isdigit() for c in w))
+             and w not in {"what", "which", "when", "where", "from", "about"}]
     rank = distance
-    if terms:
-        pattern = r"\m(" + "|".join(terms[:8]) + r")\M"
-        rank = distance - case((EmailMessage.subject.regexp_match(pattern, flags="i"), 0.03), else_=0.0)
+    for term in terms[:8]:
+        pattern = rf"\m{term}\M"
+        rank = rank - case(
+            (EmailMessage.subject.regexp_match(pattern, flags="i"), 0.04),
+            (snippet.regexp_match(pattern, flags="i"), 0.03),
+            else_=0.0,
+        )
     statement = (
         select(
             ChunkVector.email_id, EmailMessage.subject, EmailAttachment.filename,
@@ -49,12 +53,6 @@ def search_passages(db: Session, user_id: int, request: SearchRequest) -> list[S
         .order_by(rank, ChunkVector.email_id, ChunkVector.source_key, ChunkVector.chunk_index)
         .limit(request.limit)
     )
-    company = hiring_company(request.question)
-    if company:
-        statement = statement.where(
-            ChunkVector.source_key == "",
-            EmailMessage.subject.istartswith(company + " is hiring ", autoescape=True),
-        )
     if request.account_id is not None:
         statement = statement.where(EmailAccount.id == request.account_id)
     return [SearchHit(**row) for row in db.execute(statement).mappings() if row["text"]]

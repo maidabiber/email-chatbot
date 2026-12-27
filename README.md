@@ -117,7 +117,7 @@ In [Swagger UI](http://127.0.0.1:8000/docs), open `POST /chat` and send a questi
 {"question": "How much was the electricity bill?"}
 ```
 
-The response contains `answer` and `sources`. When available, one citation includes the email ID, subject, quote and any PDF filename, page and part ID. The API checks up to three indexed passages and uses an initial E5 similarity cutoff of 0.80. An empty sources list means no supported answer was found. The cutoff may miss valid matches. An unavailable local model can return 503.
+The response contains `answer` and `sources`. When available, one citation includes the email ID, subject, quote and any PDF filename, page and part ID. The API checks up to three indexed passages and uses an initial E5 similarity cutoff of 0.80. An empty sources list means no supported answer was found. Matching keywords in subjects and passage text improve ranking. Chat checks quoted terms, likely names and identifiers before asking Ollama to answer from subjects and passages. Capitalization and the similarity cutoff can cause missed matches. A quote from an email subject has no PDF page or filename. An unavailable local model can return 503.
 
 Questions and retrieved text are processed locally. Treat the answer as a draft and check the quote against the original. Matching a quote and checking numeric strings cannot guarantee factual accuracy. This is a single-turn chat without conversation history.
 

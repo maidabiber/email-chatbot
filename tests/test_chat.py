@@ -28,7 +28,7 @@ class ChatTests(TestCase):
     def test_only_matching_passage_is_cited(self, ask):
         ask.return_value = Draft(quote="Total 75 KM.", answer="75 KM")
         answer = generate_answer("Total?", [hit(), hit(0.77)])
-        ask.assert_called_once_with("Total?", ["Total 75 KM."])
+        ask.assert_called_once_with("Total?", ["Subject: Electricity\nText: Total 75 KM."])
         self.assertEqual(answer.answer, "75 KM")
         self.assertEqual(answer.sources[0].filename, "bill.pdf")
         self.assertEqual(answer.sources[0].page, 2)
@@ -38,6 +38,21 @@ class ChatTests(TestCase):
         for quote, answer in [("Total 99 KM.", "99 KM"), ("Total 75 KM.", "99 KM"), ("", "")]:
             ask.return_value = Draft(quote=quote, answer=answer)
             self.assertEqual(generate_answer("Total?", [hit()]).answer, NO_ANSWER)
+
+    @patch("app.services.chat_service.ask_ollama")
+    def test_subject_quote_does_not_credit_the_pdf(self, ask):
+        ask.return_value = Draft(quote="Electricity", answer="Electricity")
+        citation, = generate_answer("Which utility?", [hit()]).sources
+        self.assertIsNone(citation.filename)
+        self.assertIsNone(citation.page)
+        self.assertIsNone(citation.part_id)
+
+    @patch("app.services.chat_service.ask_ollama")
+    def test_cleaned_text_cannot_create_a_quote(self, ask):
+        passage = hit().model_copy(update={"text": "Total https://example.org 75 KM."})
+        ask.return_value = Draft(quote="Total  75 KM.", answer="75 KM")
+        self.assertEqual(generate_answer("Total?", [passage]).sources, [])
+        self.assertNotIn("https://", ask.call_args.args[1][0])
 
     @patch("requests.Session.post")
     def test_local_errors(self, post):

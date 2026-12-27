@@ -79,27 +79,38 @@ class SemanticSearchTests(TestCase):
 
     @patch("app.services.semantic_search.embed", return_value=[1.0] + [0.0] * 383)
     @patch("app.services.chat_service.ask_ollama")
-    def test_company_must_match_an_indexed_subject_in_scope(self, ask, encode):
-        self.db.get(EmailMessage, -1).subject = "Example Labs is hiring an AI Engineer"
-        self.db.get(EmailMessage, -3).subject = "Other is hiring a Designer"
+    def test_subject_and_body_answers_use_the_same_model_and_respect_scope(self, ask, encode):
+        from app.services.chat_service import Draft
+
+        message = self.db.get(EmailMessage, -1)
+        subject = "Example Labs is hiring an AI Engineer"
+        message.subject = subject
+        self.db.get(ChunkVector, (-1, "", 0)).embedding = [1.0] + [0.0] * 383
         self.db.commit()
 
-        def chat(company, account=2000000001):
+        def chat(question, account=2000000001):
             response = self.client.post("/chat", json={
-                "question": f"What position is {company} hiring for?", "account_id": account,
+                "question": question, "account_id": account,
             })
             self.assertEqual(response.status_code, 200, response.text)
             return response.json()
 
-        result = chat("example labs")
-        self.assertEqual(result["answer"], "AI Engineer")
+        ask.return_value = Draft(quote="AI Engineer", answer="AI Engineer")
+        result = chat("What position is Example Labs hiring for?")
         self.assertEqual(result["sources"][0]["quote"], "AI Engineer")
-        self.assertEqual(result["sources"][0]["email_id"], -1)
-        self.assertEqual(chat("Labs")["sources"], [])
-        self.assertEqual(chat("%")["sources"], [])
-        self.assertEqual(chat("Example Labs", 2000000002)["sources"], [])
-        self.assertEqual(chat("Other", 2000000003)["sources"], [])
-        ask.assert_not_called()
+        self.assertIn(subject, ask.call_args.args[1][0])
+        self.assertEqual(chat("What position is Another hiring for?")["sources"], [])
+        self.assertEqual(chat("What did Example Labs say?", 2000000002)["sources"], [])
+        self.assertEqual(chat("What did Example Labs say?", 2000000003)["sources"], [])
+        ask.assert_called_once()
+        message = self.db.get(EmailMessage, -1)
+        message.subject = "Project deadline"
+        message.body = "Due Friday"
+        self.db.commit()
+        ask.return_value = Draft(quote="Due Friday", answer="Friday")
+        result = chat("When is the project due?")
+        self.assertEqual(result["answer"], "Friday")
+        self.assertEqual(ask.call_count, 2)
 
     @patch("app.services.semantic_search.embed", return_value=[1.0] + [0.0] * 383)
     def test_subject_breaks_close_matches_without_changing_score(self, encode):
