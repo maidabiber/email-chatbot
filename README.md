@@ -52,6 +52,24 @@ This saves up to ten recent inbox previews, stores missing message bodies as pla
 - `bodies_saved` counts newly fetched bodies. `ready` includes messages already indexed. `empty` counts messages without readable text.
 - `failed_email_ids` lists local message IDs for individual failures. Retry while those messages are still in the recent batch or use the individual body and embedding endpoints for older messages. Account, rate limit or model availability errors can stop a run. Successful writes are retained.
 
+## Prepare the inbox in the background
+
+Start Docker Compose and the API as above. In a second terminal activate the virtual environment and start one Celery worker from the project root.
+
+```powershell
+python -m celery -A app.services.inbox_jobs:celery_app worker --pool=solo --concurrency=1 --hostname=inbox@localhost --loglevel=WARNING --without-mingle --without-gossip
+```
+
+This local setup processes one job at a time. Celery does not officially support Windows. Run the worker on Linux for a supported deployment. Restart the worker after code changes.
+
+1. Sign in and call `POST /gmail/jobs`. Include `?account_id=1` to select one linked account. This starts one run with the same storage and indexing behavior as `POST /gmail/sync-and-index`. Each call creates a new job.
+2. HTTP 202 means the request was queued. Poll the URL in the `Location` header, `GET /gmail/jobs/{job_id}`, with the same signed-in user.
+3. Status moves from `queued` to `running` and then `completed`, `partial` or `failed`. Check `result.ready` and `result.failed_email_ids` for completed or partial runs. A failed run can be submitted again to resume saved work.
+
+Redis database 1 holds the queue and database 2 holds job status for one hour after each update. Expired jobs and jobs owned by another user return 404. If the worker is offline, queued jobs wait up to an hour. An interrupted worker can leave a running status until expiry. This does not schedule recurring imports.
+
+To run the isolated queue test against local Redis, set `$env:RUN_REDIS_TESTS='1'` and run `python -m unittest tests.test_inbox_jobs`. The test uses simulated Gmail work and a temporary queue.
+
 ## Save inbox previews
 
 In the same browser, open [Swagger UI](http://127.0.0.1:8000/docs) and run `POST /gmail/sync`. Use the optional `account_id` to select a linked account. The response counts fetched, saved and skipped messages.
