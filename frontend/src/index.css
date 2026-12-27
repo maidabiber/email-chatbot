@@ -81,8 +81,21 @@ h1 { font: 400 38px/1.15 Georgia, serif; letter-spacing: -.035em; margin: 0 0 44
 article { border-left: 2px solid #385cd5; padding-left: 20px; margin-bottom: 18px; }
 h2 { font-size: 18px; font-weight: 600; margin: 4px 0; }
 blockquote { margin: 0; color: #39435c; font-size: 17px; }
-.status, [role=alert] { padding: 12px 6px; font-size: 15px; }
-[role=alert] { color: #a63920; }
+[role=alert] { padding: 12px 6px; font-size: 15px; color: #a63920; }
+.sign-in, .empty { justify-content: center; }
+.sign-in { min-height: 100dvh; align-items: center; }
+.sign-in h1, .empty h1 { margin: 0 0 24px; text-align: center; }
+.sign-in a {
+  background: #254fcc;
+  color: white;
+  text-decoration: none;
+  padding: 12px 24px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+.sign-in a:hover { background: #183b9f; }
+.empty .messages { flex: 0 1 auto; padding: 0; }
+.empty form { width: min(100%, 680px); align-self: center; }
 form {
   display: flex;
   border: 1px solid #8295d0;
