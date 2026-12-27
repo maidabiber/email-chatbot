@@ -462,3 +462,23 @@ class SavedEmailTests(TestCase):
         encode.side_effect = change_source
         self.assertEqual(self.client.post("/emails/2/embeddings").status_code, 409)
         self.assertEqual(self.client.get("/emails/2/embeddings?source=local").status_code, 404)
+
+    @patch("app.routers.emails.search_passages")
+    def test_search_request_requires_login_and_valid_input(self, search):
+        for params in [{}, {"question": "  "}, {"question": "x" * 1001},
+                       {"question": "test", "limit": 21}, {"question": "test", "limit": 0},
+                       {"question": "test", "account_id": 0}, {"question": "test", "user_id": 2}]:
+            self.assertEqual(self.client.post("/emails/search", json=params).status_code, 422)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post("/emails/search", json={"question": "test"}).status_code, 401)
+        search.assert_not_called()
+
+    @patch("app.routers.emails.search_passages", return_value=[])
+    def test_semantic_search_empty_index(self, search):
+        result = self.client.post("/emails/search", json={"question": "  electricity  "})
+        self.assertEqual(result.json(), [])
+        self.assertIn("no-store", result.headers["cache-control"])
+        _, user_id, request = search.call_args.args
+        self.assertEqual(user_id, 1)
+        self.assertEqual(request.question, "electricity")
+        self.assertEqual(request.limit, 5)

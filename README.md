@@ -139,3 +139,19 @@ Compose uses PostgreSQL 17 with pgvector. Run `docker compose up -d db redis` an
 3. Read saved vectors without model inference via `GET /emails/2/embeddings?source=local` or `GET /emails/2/embeddings?source=local&part_id=1.2`. Use the same offset and limit as the preview. The default GET still computes an on-demand preview.
 
 Each row stores a 384-dimensional vector, model identifier and source positions. The original text stays in its source table. Treat stored vectors as private. Indexing an already indexed source reuses matching rows. Saving a new copy of the body or attachment clears only its vectors, so repeat step 2 after a refresh. If the source changes while encoding, retry after HTTP 409. A failed indexing request does not store partial results.
+
+## Semantic search
+
+Sign in, save a body or PDF, and index it using `POST /emails/{email_id}/embeddings`. For a PDF include `?part_id=...`. Only indexed passages from your own accounts and the current model are eligible.
+
+Send `POST /emails/search` with this JSON body.
+
+```json
+{"question": "How much was the electricity bill?", "limit": 5}
+```
+
+The local model encodes the question. PostgreSQL ranks passages by cosine similarity. Each hit includes the text, subject, email ID, offsets, similarity score and, for PDFs, the part ID, filename and page number. Higher scores indicate closer matches. Scores are not probabilities. An empty index returns `[]`. The closest passages may still be unrelated to your question.
+
+The question accepts 1 to 1,000 characters. The optional `limit` accepts 1 to 20 and defaults to 5. Add `account_id` to narrow the search to one of your accounts. This endpoint does not call Gmail or generate an answer.
+
+To run the PostgreSQL tests in PowerShell with a migrated local database, set `$env:RUN_PGVECTOR_TESTS='1'` and run `python -m unittest tests.test_semantic_search`. Fixtures run inside a rolled-back transaction. The ranking example in Bosnian also requires the local model.
