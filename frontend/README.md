@@ -1,3 +1,13 @@
-# Frontend
+# Email Chatbot frontend
 
-This directory is reserved for the planned React client. The API runs at http://127.0.0.1:8000.
+This React and TypeScript starter renders a static welcome screen. Authentication and API requests are not connected yet.
+
+From the repository root with Node.js 24 and npm installed, run
+
+```powershell
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+Open the local URL printed by Vite. Run `npm.cmd run build` to check types and build the production files in `dist/`.

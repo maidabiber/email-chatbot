@@ -1,0 +1,29 @@
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  background: #f5f7fd;
+  color: #192446;
+  font-family: system-ui, sans-serif;
+}
+
+main {
+  padding: 2rem;
+  text-align: center;
+}
+
+svg {
+  color: #514ade;
+}
+
+h1 {
+  margin: 1rem 0 0;
+  font-size: clamp(2rem, 6vw, 3.5rem);
+  letter-spacing: -0.05em;
+}
+
+p {
+  color: #53617d;
+  line-height: 1.6;
+}
