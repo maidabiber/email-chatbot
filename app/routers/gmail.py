@@ -1,16 +1,19 @@
+from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User
-from app.schemas.gmail import GmailMessage, InboxJob, IndexSyncResult, SyncResult
+from app.models import EmailAccount, User
+from app.schemas.gmail import (
+    GmailMessage, InboxJob, IndexSyncResult, ScheduleUpdate, SyncResult, SyncSchedule,
+)
 from app.services.email_storage import save_messages
 from app.services.gmail_access import select_account
 from app.services.gmail_messages import list_inbox
 from app.services.inbox_indexing import sync_and_index
-from app.services.inbox_jobs import get_job, queue_inbox
+from app.services.inbox_jobs import SYNC_INTERVAL, get_job, queue_inbox
 from app.services.oauth_session_service import current_user
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
@@ -87,3 +90,46 @@ def inbox_job_status(
     """Read this user's inbox job status and final counts."""
     response.headers["Cache-Control"] = "private, no-store"
     return get_job(user.id, job_id)
+
+
+def schedule_status(account: EmailAccount) -> SyncSchedule:
+    return SyncSchedule(
+        account_id=account.id,
+        enabled=account.next_sync_at is not None,
+        next_sync_at=account.next_sync_at,
+        last_job_id=account.last_sync_job_id,
+        interval_minutes=int(SYNC_INTERVAL.total_seconds() / 60),
+    )
+
+
+@router.get("/accounts/{account_id}/schedule", response_model=SyncSchedule)
+def get_schedule(
+    response: Response,
+    account_id: int = Path(gt=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Read the selected account's automatic inbox sync settings."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return schedule_status(select_account(db, user.id, account_id))
+
+
+@router.put("/accounts/{account_id}/schedule", response_model=SyncSchedule)
+def update_schedule(
+    settings: ScheduleUpdate,
+    response: Response,
+    account_id: int = Path(gt=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Enable or disable recurring body imports and local indexing."""
+    response.headers["Cache-Control"] = "private, no-store"
+    account = select_account(db, user.id, account_id)
+    if settings.enabled and account.next_sync_at is None:
+        account.next_sync_at = datetime.now(timezone.utc)
+    elif not settings.enabled:
+        account.next_sync_at = None
+        account.last_sync_job_id = None
+    result = schedule_status(account)
+    db.commit()
+    return result

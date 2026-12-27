@@ -299,3 +299,62 @@ class InboxTests(TestCase):
         response = self.client.post("/gmail/jobs")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("private", response.text)
+
+    def test_schedule_is_opt_in_and_owner_only(self):
+        path = "/gmail/accounts/1/schedule"
+        self.assertFalse(self.client.get(path).json()["enabled"])
+        first = self.client.put(path, json={"enabled": True})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertTrue(first.json()["enabled"])
+        self.assertEqual(first.json()["interval_minutes"], 15)
+        self.assertIsNotNone(first.json()["next_sync_at"])
+        self.assertEqual(self.client.put(path, json={"enabled": "yes"}).status_code, 422)
+        self.assertEqual(self.client.put("/gmail/accounts/2/schedule", json={"enabled": True}).status_code, 404)
+        self.assertEqual(self.client.get("/gmail/accounts/2/schedule").status_code, 404)
+        off = self.client.put(path, json={"enabled": False}).json()
+        self.assertIsNone(off["next_sync_at"])
+        self.client.cookies.clear()
+        self.assertEqual(self.client.put(path, json={"enabled": True}).status_code, 401)
+        self.send.assert_not_called()
+
+    @patch("app.services.inbox_jobs.get_job")
+    @patch("app.services.inbox_jobs.queue_inbox")
+    def test_due_schedule_skips_active_job_and_respects_disable(self, queue, previous):
+        from datetime import datetime, timedelta, timezone
+        from uuid import uuid4
+        from app.services.inbox_jobs import dispatch_due
+
+        path = "/gmail/accounts/1/schedule"
+        self.client.put(path, json={"enabled": True})
+        queue.return_value.job_id = uuid4()
+        now = datetime.now(timezone.utc)
+        self.assertEqual(dispatch_due(self.db, now), 1)
+        self.db.commit()
+        queue.assert_called_once_with(1, 1, scheduled=True)
+        status = self.client.get(path).json()
+        self.assertEqual(status["last_job_id"], str(queue.return_value.job_id))
+        self.assertEqual(self.client.put(path, json={"enabled": True}).json(), status)
+        self.assertEqual(dispatch_due(self.db, now + timedelta(minutes=14)), 0)
+        later = now + timedelta(minutes=15)
+        previous.return_value.status = "running"
+        self.assertEqual(dispatch_due(self.db, later), 0)
+        previous.return_value.status = "completed"
+        self.assertEqual(dispatch_due(self.db, later), 1)
+        self.db.commit()
+        self.client.put(path, json={"enabled": False})
+        self.assertEqual(dispatch_due(self.db, later + timedelta(days=1)), 0)
+        self.send.assert_not_called()
+
+    @patch("app.services.inbox_jobs.queue_inbox")
+    def test_ineligible_accounts_never_scheduled(self, queue):
+        from datetime import datetime, timezone
+        from app.services.inbox_jobs import dispatch_due
+
+        now = datetime.now(timezone.utc)
+        self.account(3, 1, linked=False)
+        self.db.get(EmailAccount, 3).next_sync_at = now
+        self.db.get(EmailAccount, 2).next_sync_at = now
+        self.db.get(User, 2).deleted_at = now
+        self.db.commit()
+        self.assertEqual(dispatch_due(self.db, now), 0)
+        queue.assert_not_called()

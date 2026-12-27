@@ -70,6 +70,18 @@ Redis database 1 holds the queue and database 2 holds job status for one hour af
 
 To run the isolated queue test against local Redis, set `$env:RUN_REDIS_TESTS='1'` and run `python -m unittest tests.test_inbox_jobs`. The test uses simulated Gmail work and a temporary queue.
 
+## Schedule recurring inbox sync
+
+Run `python -m alembic upgrade head` and restart the API and worker. In another activated project terminal run exactly one scheduler alongside the worker.
+
+```powershell
+python -m celery -A app.services.inbox_jobs:celery_app beat --schedule .venv/inbox-beat --loglevel=INFO
+```
+
+Automatic imports are off by default. In a signed-in session, use the linked Gmail account ID in `GET /gmail/accounts/1/schedule` to check the settings. Send `PUT /gmail/accounts/1/schedule` with `{"enabled": true}` to opt in or `{"enabled": false}` to disable. Enabling authorizes recurring local storage of message bodies and vectors even after sign-out. Disabling cancels queued automatic work when it reaches the worker. An import already in progress can finish. Saved data remains local.
+
+Beat sends a check every minute. The worker queues the first import on the next check, then at most once every 15 minutes per enabled account. It skips active scheduled jobs. Check `last_job_id` via `GET /gmail/jobs/{job_id}`. The API, Redis, PostgreSQL, worker and Beat run locally. When the machine is offline, missed runs are not replayed. Each run checks only the ten most recent inbox messages, so higher-volume accounts can miss older mail. Attachments require separate imports.
+
 ## Save inbox previews
 
 In the same browser, open [Swagger UI](http://127.0.0.1:8000/docs) and run `POST /gmail/sync`. Use the optional `account_id` to select a linked account. The response counts fetched, saved and skipped messages.
