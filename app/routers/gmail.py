@@ -69,13 +69,14 @@ def prepare_inbox(
 @router.post("/jobs", response_model=InboxJob, status_code=202)
 def start_inbox_job(
     response: Response,
+    pages: int = Query(1, ge=1, le=5, description="Inbox pages of up to 10 messages each."),
     account_id: int | None = Query(None, gt=0),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     """Queue a single inbox sync and indexing run."""
     account = select_account(db, user.id, account_id)
-    job = queue_inbox(user.id, account.id)
+    job = queue_inbox(user.id, account.id, pages=pages)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Location"] = f"/gmail/jobs/{job.job_id}"
     return job

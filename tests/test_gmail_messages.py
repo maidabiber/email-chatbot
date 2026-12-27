@@ -56,6 +56,21 @@ class InboxTests(TestCase):
         ))
         self.db.commit()
 
+    def test_page_limits(self):
+        for pages in (0, 6):
+            self.assertEqual(self.client.post(f"/gmail/jobs?pages={pages}").status_code, 422)
+
+    @patch("app.services.gmail_messages.fetch_json")
+    def test_page_tokens_and_overlapping_results(self, fetch):
+        from app.services.gmail_messages import inbox_ids
+
+        first = {"messages": [{"id": "1"}], "nextPageToken": "next"}
+        fetch.side_effect = [first, first, {"messages": [{"id": "1"}, {"id": "2"}]}]
+        self.assertEqual(list(inbox_ids(None, 1)), ["1"])
+        self.assertEqual(list(inbox_ids(None, 5)), ["1", "2"])
+        self.assertNotIn("pageToken", fetch.call_args_list[1].args[2])
+        self.assertEqual(fetch.call_args.args[2]["pageToken"], "next")
+
     def reply(self, request, **kwargs):
         url = urlsplit(request.url)
         params = parse_qs(url.query)

@@ -62,7 +62,7 @@ python -m celery -A app.services.inbox_jobs:celery_app worker --pool=solo --conc
 
 This local setup processes one job at a time. Celery does not officially support Windows. Run the worker on Linux for a supported deployment. Restart the worker after code changes.
 
-1. Sign in and call `POST /gmail/jobs`. Include `?account_id=1` to select one linked account. This starts one run with the same storage and indexing behavior as `POST /gmail/sync-and-index`. Each call creates a new job.
+1. Sign in and call `POST /gmail/jobs`. Include `?account_id=1` to select one linked account. This starts one run with the same storage and indexing behavior as `POST /gmail/sync-and-index`. Each call creates a new job. For older mail, use ?account_id=1&pages=2 to fetch up to 20 individual messages starting from the newest. Manual jobs allow 1-5 pages of 10 messages. The default and scheduled runs use one page.
 2. HTTP 202 means the request was queued. Poll the URL in the `Location` header, `GET /gmail/jobs/{job_id}`, with the same signed-in user.
 3. Status moves from `queued` to `running` and then `completed`, `partial` or `failed`. Check `result.ready` and `result.failed_email_ids` for completed or partial runs. A failed run can be submitted again to resume saved work.
 

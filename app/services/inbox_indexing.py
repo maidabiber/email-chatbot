@@ -12,7 +12,7 @@ from app.services.google_oauth_service import google_session
 from app.services.vector_storage import store_vectors
 
 
-def sync_and_index(db: Session, user_id: int, account_id: int | None) -> IndexSyncResult:
+def sync_and_index(db: Session, user_id: int, account_id: int | None, pages: int = 1) -> IndexSyncResult:
     account = select_account(db, user_id, account_id)
     selected_id = account.id
     token = account.encrypted_refresh_token
@@ -20,7 +20,7 @@ def sync_and_index(db: Session, user_id: int, account_id: int | None) -> IndexSy
 
     with google_session() as http:
         authorize_gmail(http, token)
-        previews = read_inbox(http)
+        previews = read_inbox(http, pages)
         saved = save_messages(db, selected_id, previews)
         result = IndexSyncResult(
             fetched=len(previews), saved=saved, skipped=len(previews) - saved

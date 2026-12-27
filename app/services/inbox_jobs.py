@@ -35,8 +35,8 @@ def job_key(user_id: int, job_id: UUID) -> str:
     return f"inbox:{user_id}:{job_id}"
 
 
-def queue_inbox(user_id: int, account_id: int, *, scheduled: bool = False) -> InboxJob:
-    job = InboxJob(job_id=uuid4(), account_id=account_id, status="queued", scheduled=scheduled)
+def queue_inbox(user_id: int, account_id: int, *, pages: int = 1, scheduled: bool = False) -> InboxJob:
+    job = InboxJob(job_id=uuid4(), account_id=account_id, status="queued", pages=pages, scheduled=scheduled)
     key = job_key(user_id, job.job_id)
     try:
         jobs.set(key, job.model_dump_json(), ex=JOB_TTL)
@@ -87,7 +87,7 @@ def run_inbox(self, user_id: int, account_id: int) -> None:
                     job.status = "cancelled"
                     jobs.set(key, job.model_dump_json(), ex=JOB_TTL, xx=True)
                     return
-            job.result = sync_and_index(db, user_id, account_id)
+            job.result = sync_and_index(db, user_id, account_id, pages=job.pages)
             job.status = "partial" if job.result.failed_email_ids else "completed"
     except Exception as exc:
         # Keep credentials, database errors and message text out of job results.
