@@ -30,6 +30,7 @@ class InboxJob(BaseModel):
     job_id: UUID
     account_id: int
     status: Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+    pages: int = Field(default=1, ge=1, le=5)
     scheduled: bool = False
     result: IndexSyncResult | None = None
     error: str | None = None

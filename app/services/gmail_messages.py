@@ -58,14 +58,31 @@ def list_inbox(encrypted_token: bytes) -> list[GmailMessage]:
         return read_inbox(http)
 
 
-def read_inbox(http: requests.Session) -> list[GmailMessage]:
-    page = fetch_json(http, MESSAGES_URL, {
-        "labelIds": "INBOX", "maxResults": INBOX_LIMIT, "fields": "messages(id)",
-    })
+def inbox_ids(http: requests.Session, pages: int):
+    params = {
+        "labelIds": "INBOX", "maxResults": INBOX_LIMIT,
+        "fields": "messages(id),nextPageToken",
+    }
+    seen_ids = set()
+    tokens = set()
+    for _ in range(pages):
+        page = fetch_json(http, MESSAGES_URL, params.copy())
+        for item in page.get("messages", [])[:INBOX_LIMIT]:
+            if item["id"] not in seen_ids:
+                seen_ids.add(item["id"])
+                yield item["id"]
+        token = page.get("nextPageToken")
+        if not token or token in tokens:
+            break
+        tokens.add(token)
+        params["pageToken"] = token
+
+
+def read_inbox(http: requests.Session, pages: int = 1) -> list[GmailMessage]:
     messages = []
     try:
-        for item in page.get("messages", [])[:INBOX_LIMIT]:
-            url = f"{MESSAGES_URL}/{quote(item['id'], safe='')}"
+        for message_id in inbox_ids(http, pages):
+            url = f"{MESSAGES_URL}/{quote(message_id, safe='')}"
             data = fetch_json(http, url, {
                 "format": "metadata",
                 "metadataHeaders": ["Subject", "From"],

@@ -17,7 +17,7 @@ class WorkerTests(TestCase):
         user.deleted_at = None
         user.google_sub = "example"
         for status in ("completed", "partial", "failed"):
-            job = InboxJob(job_id=uuid4(), account_id=2, status="queued")
+            job = InboxJob(job_id=uuid4(), account_id=2, status="queued", pages=2)
             jobs.get.return_value = job.model_dump_json()
             sync.return_value = IndexSyncResult(
                 fetched=1, saved=1, skipped=0, failed_email_ids=[7] if status == "partial" else []
@@ -26,6 +26,7 @@ class WorkerTests(TestCase):
                 sync.side_effect = ValueError("private message")
             inbox_jobs.run_inbox.apply(args=(1, 2), task_id=str(job.job_id), throw=True)
             result = InboxJob.model_validate_json(jobs.set.call_args.args[1])
+            self.assertEqual(sync.call_args.kwargs["pages"], 2)
             self.assertEqual(result.status, status)
             self.assertNotIn("private message", result.model_dump_json())
 
