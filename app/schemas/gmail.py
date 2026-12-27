@@ -1,4 +1,6 @@
 from datetime import datetime
+from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -22,3 +24,11 @@ class IndexSyncResult(SyncResult):
     ready: int = 0
     empty: int = 0
     failed_email_ids: list[int] = Field(default_factory=list)
+
+
+class InboxJob(BaseModel):
+    job_id: UUID
+    account_id: int
+    status: Literal["queued", "running", "completed", "partial", "failed"]
+    result: IndexSyncResult | None = None
+    error: str | None = None

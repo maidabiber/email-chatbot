@@ -17,3 +17,4 @@ numpy==2.5.5
 onnxruntime==1.32.0
 tokenizers==0.22.2
 pgvector==0.5.1
+celery[redis]==5.7.0
