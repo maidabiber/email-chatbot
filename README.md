@@ -7,7 +7,7 @@ Sign in with Google and link Gmail separately. This project is for local develop
 ## Repository layout
 
 - `backend/` contains the FastAPI app, migrations, scripts, tests and Python dependencies.
-- `frontend/` is reserved for the React client.
+- `frontend/` contains the [React and TypeScript client](frontend/README.md).
 - The repository root holds Docker Compose, the Python environment (`.venv/`), local models (`.models/`) and private configuration (`.env` and `credentials.json`). Only Docker Compose is tracked among these files.
 
 ## Run locally
