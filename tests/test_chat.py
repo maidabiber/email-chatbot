@@ -54,6 +54,25 @@ class ChatTests(TestCase):
         self.assertEqual(generate_answer("Total?", [passage]).sources, [])
         self.assertNotIn("https://", ask.call_args.args[1][0])
 
+    @patch("app.services.chat_service.ask_ollama")
+    def test_quote_preserves_original_whitespace(self, ask):
+        original = "Total\r\n  75\tKM."
+        passage = hit().model_copy(update={"text": original})
+        ask.return_value = Draft(quote="Total 75 KM.", answer="75 KM")
+        citation, = generate_answer("Total?", [passage]).sources
+        self.assertEqual(citation.quote, original)
+        ask.return_value = Draft(quote="Total 75KM.", answer="75 KM")
+        self.assertEqual(generate_answer("Total?", [passage]).sources, [])
+
+    @patch("app.services.chat_service.ask_ollama")
+    def test_repeated_subject_is_ranked_once_across_chunks(self, ask):
+        subject = "Workshop registration deadline moved to June"
+        hits = [hit().model_copy(update={"subject": subject, "text": str(i)}) for i in range(4)]
+        ask.return_value = Draft(quote=subject, answer="June")
+        result = generate_answer("When is the workshop registration deadline?", hits)
+        self.assertEqual(ask.call_args.args[1], [subject, "0", "1"])
+        self.assertEqual(result.sources[0].quote, subject)
+
     @patch("requests.Session.post")
     def test_local_errors(self, post):
         for error, status in [(requests.Timeout(), 504), (requests.ConnectionError(), 503)]:
