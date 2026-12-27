@@ -55,20 +55,24 @@ def parse_message(data: dict) -> GmailMessage:
 def list_inbox(encrypted_token: bytes) -> list[GmailMessage]:
     with google_session() as http:
         authorize_gmail(http, encrypted_token)
-        page = fetch_json(http, MESSAGES_URL, {
-            "labelIds": "INBOX", "maxResults": INBOX_LIMIT, "fields": "messages(id)",
-        })
-        messages = []
-        try:
-            for item in page.get("messages", [])[:INBOX_LIMIT]:
-                url = f"{MESSAGES_URL}/{quote(item['id'], safe='')}"
-                data = fetch_json(http, url, {
-                    "format": "metadata",
-                    "metadataHeaders": ["Subject", "From"],
-                    "fields": "id,internalDate,snippet,payload(headers)",
-                })
-                if data:
-                    messages.append(parse_message(data))
-        except (KeyError, TypeError, ValueError, OverflowError, OSError, AttributeError):
-            raise HTTPException(502, "Invalid message data from Gmail.") from None
-        return sorted(messages, key=lambda message: message.date, reverse=True)
+        return read_inbox(http)
+
+
+def read_inbox(http: requests.Session) -> list[GmailMessage]:
+    page = fetch_json(http, MESSAGES_URL, {
+        "labelIds": "INBOX", "maxResults": INBOX_LIMIT, "fields": "messages(id)",
+    })
+    messages = []
+    try:
+        for item in page.get("messages", [])[:INBOX_LIMIT]:
+            url = f"{MESSAGES_URL}/{quote(item['id'], safe='')}"
+            data = fetch_json(http, url, {
+                "format": "metadata",
+                "metadataHeaders": ["Subject", "From"],
+                "fields": "id,internalDate,snippet,payload(headers)",
+            })
+            if data:
+                messages.append(parse_message(data))
+    except (KeyError, TypeError, ValueError, OverflowError, OSError, AttributeError):
+        raise HTTPException(502, "Invalid message data from Gmail.") from None
+    return sorted(messages, key=lambda message: message.date, reverse=True)

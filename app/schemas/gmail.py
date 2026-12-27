@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class GmailMessage(BaseModel):
@@ -15,3 +15,10 @@ class SyncResult(BaseModel):
     fetched: int
     saved: int
     skipped: int
+
+
+class IndexSyncResult(SyncResult):
+    bodies_saved: int = 0
+    ready: int = 0
+    empty: int = 0
+    failed_email_ids: list[int] = Field(default_factory=list)

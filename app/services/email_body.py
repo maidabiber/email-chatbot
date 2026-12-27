@@ -4,6 +4,7 @@ from html.parser import HTMLParser
 from urllib.parse import quote
 
 from fastapi import HTTPException
+from requests import Session
 
 from app.services.gmail_access import authorize_gmail
 from app.services.gmail_messages import MESSAGES_URL, fetch_json
@@ -82,19 +83,23 @@ def read_part(part: dict, load_data) -> tuple[str, str]:
 
 
 def fetch_message_body(encrypted_token: bytes, gmail_id: str) -> str:
-    url = f"{MESSAGES_URL}/{quote(gmail_id, safe='')}"
     with google_session() as http:
         authorize_gmail(http, encrypted_token)
-        data = fetch_json(http, url, {"format": "full", "fields": "payload"})
-        if data == {}:
-            raise HTTPException(404, "Email not found.")
+        return read_message_body(http, gmail_id)
 
-        def load_data(part_id: str) -> str:
-            # Gmail can store a large text part separately from the message.
-            part_url = f"{url}/attachments/{quote(part_id, safe='')}"
-            return fetch_json(http, part_url, {"fields": "data"})["data"]
 
-        try:
-            return read_part(data["payload"], load_data)[1]
-        except (LookupError, ValueError, TypeError, AttributeError, RecursionError):
-            raise HTTPException(502, "Invalid message body from Gmail.") from None
+def read_message_body(http: Session, gmail_id: str) -> str:
+    url = f"{MESSAGES_URL}/{quote(gmail_id, safe='')}"
+    data = fetch_json(http, url, {"format": "full", "fields": "payload"})
+    if data == {}:
+        raise HTTPException(404, "Email not found.")
+
+    def load_data(part_id: str) -> str:
+        # Gmail can store a large text part separately from the message.
+        part_url = f"{url}/attachments/{quote(part_id, safe='')}"
+        return fetch_json(http, part_url, {"fields": "data"})["data"]
+
+    try:
+        return read_part(data["payload"], load_data)[1]
+    except (LookupError, ValueError, TypeError, AttributeError, RecursionError):
+        raise HTTPException(502, "Invalid message body from Gmail.") from None

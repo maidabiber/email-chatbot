@@ -42,6 +42,16 @@ If you have multiple linked accounts, find your user ID with `GET /auth/google/m
 
 An empty inbox returns `[]`. Sign in again after a 401. If Google revoked authorization, reconnect Gmail. Run `python -m unittest discover` to test with simulated Google responses.
 
+## Prepare recent email for chat
+
+After signing in, linking Gmail and installing the local E5 model, call `POST /gmail/sync-and-index`. Add `?account_id=1` to select one linked account. Use the local account ID. The request waits for processing to finish. It runs once and does not schedule future imports.
+
+This saves up to ten recent inbox previews, stores missing message bodies as plain text in PostgreSQL and indexes them for search and chat. It skips attachments. To save only previews, keep using `POST /gmail/sync`.
+
+- `fetched`, `saved` and `skipped` refer to previews. A skipped preview can still need a body or vectors.
+- `bodies_saved` counts newly fetched bodies. `ready` includes messages already indexed. `empty` counts messages without readable text.
+- `failed_email_ids` lists local message IDs for individual failures. Retry while those messages are still in the recent batch or use the individual body and embedding endpoints for older messages. Account, rate limit or model availability errors can stop a run. Successful writes are retained.
+
 ## Save inbox previews
 
 In the same browser, open [Swagger UI](http://127.0.0.1:8000/docs) and run `POST /gmail/sync`. Use the optional `account_id` to select a linked account. The response counts fetched, saved and skipped messages.
@@ -69,7 +79,7 @@ Saved text is stored in plain text and remains local even if the message disappe
 
 ## Ask a question
 
-Install Ollama, download the model with `ollama pull llama3.2:1b` and start Ollama on the same machine. The API uses `http://127.0.0.1:11434/api/chat`. Install the local E5 model as described below. Sign in, save a message body or PDF and index it before asking about it.
+Install Ollama, download the model with `ollama pull llama3.2:1b` and start Ollama on the same machine. The API uses `http://127.0.0.1:11434/api/chat`. Install the local E5 model as described below. Sign in and prepare recent email as shown above, or save and index an individual body or PDF.
 
 In [Swagger UI](http://127.0.0.1:8000/docs), open `POST /chat` and send a question. Set the optional `account_id` to search only one of your accounts.
 
