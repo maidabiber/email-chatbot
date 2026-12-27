@@ -77,6 +77,39 @@ class SemanticSearchTests(TestCase):
         self.assertEqual(search(account_id=2000000001), [email])
         self.assertEqual(search(account_id=2000000003), [])
 
+    @patch("app.services.semantic_search.embed", return_value=[1.0] + [0.0] * 383)
+    @patch("app.services.chat_service.ask_ollama")
+    def test_company_must_match_an_indexed_subject_in_scope(self, ask, encode):
+        self.db.get(EmailMessage, -1).subject = "Example Labs is hiring an AI Engineer"
+        self.db.get(EmailMessage, -3).subject = "Other is hiring a Designer"
+        self.db.commit()
+
+        def chat(company, account=2000000001):
+            response = self.client.post("/chat", json={
+                "question": f"What position is {company} hiring for?", "account_id": account,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        result = chat("example labs")
+        self.assertEqual(result["answer"], "AI Engineer")
+        self.assertEqual(result["sources"][0]["quote"], "AI Engineer")
+        self.assertEqual(result["sources"][0]["email_id"], -1)
+        self.assertEqual(chat("Labs")["sources"], [])
+        self.assertEqual(chat("%")["sources"], [])
+        self.assertEqual(chat("Example Labs", 2000000002)["sources"], [])
+        self.assertEqual(chat("Other", 2000000003)["sources"], [])
+        ask.assert_not_called()
+
+    @patch("app.services.semantic_search.embed", return_value=[1.0] + [0.0] * 383)
+    def test_subject_breaks_close_matches_without_changing_score(self, encode):
+        self.db.get(EmailMessage, -1).subject = "Flight confirmation"
+        self.db.get(ChunkVector, (-1, "", 0)).embedding = [0.79, 0.61] + [0] * 382
+        self.db.commit()
+        hit = self.client.post("/emails/search", json={"question": "Flight?", "limit": 1}).json()[0]
+        self.assertEqual(hit["email_id"], -1)
+        self.assertLess(hit["score"], 0.8)
+
     def test_local_model_finds_bill_on_second_pdf_page(self):
         from app.services.embeddings import MODEL_DIR, embed
 

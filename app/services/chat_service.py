@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.chat import ChatResponse, Citation
 from app.schemas.search import SearchHit
+from app.services.job_alerts import advertised_role, hiring_company
 
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 MODEL = "llama3.2:1b"
@@ -59,11 +60,25 @@ def ask_ollama(question: str, passages: list[str]) -> Draft:
 
 def generate_answer(question: str, hits: list[SearchHit]) -> ChatResponse:
     fallback = ChatResponse(answer=NO_ANSWER, sources=[])
+    company = hiring_company(question)
+    if company:
+        for hit in hits:
+            role = advertised_role(hit.subject, company)
+            if role and hit.part_id is None and "://" not in role:
+                citation = Citation(
+                    email_id=hit.email_id, subject=hit.subject, part_id=None,
+                    filename=None, page=None, quote=role,
+                )
+                return ChatResponse(answer=role, sources=[citation])
+        return fallback
+
     hits = [hit for hit in hits if hit.score >= MIN_SCORE]
     if not hits:
         return fallback
     draft = ask_ollama(question, [hit.text for hit in hits])
     if not draft.quote or not draft.answer:
+        return fallback
+    if "://" in draft.quote or draft.quote.lower().startswith("manage recommendations"):
         return fallback
 
     # Only the server can attach source metadata to a verified excerpt.
