@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 
 class GmailMessage(BaseModel):
@@ -29,6 +29,19 @@ class IndexSyncResult(SyncResult):
 class InboxJob(BaseModel):
     job_id: UUID
     account_id: int
-    status: Literal["queued", "running", "completed", "partial", "failed"]
+    status: Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+    scheduled: bool = False
     result: IndexSyncResult | None = None
     error: str | None = None
+
+
+class ScheduleUpdate(BaseModel):
+    enabled: StrictBool
+
+
+class SyncSchedule(BaseModel):
+    account_id: int
+    enabled: bool
+    next_sync_at: datetime | None
+    last_job_id: UUID | None
+    interval_minutes: int

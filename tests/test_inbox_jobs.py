@@ -42,6 +42,20 @@ class WorkerTests(TestCase):
         inbox_jobs.run_inbox.apply(args=(1, 2), task_id=str(job.job_id), throw=True)
         sync.assert_not_called()
 
+    @patch.object(inbox_jobs, "SessionLocal")
+    @patch.object(inbox_jobs, "sync_and_index")
+    @patch.object(inbox_jobs, "jobs")
+    def test_disabled_schedule_cancels_queued_work(self, jobs, sync, session):
+        db = session.return_value.__enter__.return_value
+        db.get.return_value.deleted_at = None
+        db.get.return_value.google_sub = "test"
+        db.scalar.return_value = None
+        job = InboxJob(job_id=uuid4(), account_id=2, status="queued", scheduled=True)
+        jobs.get.return_value = job.model_dump_json()
+        inbox_jobs.run_inbox.apply(args=(1, 2), task_id=str(job.job_id), throw=True)
+        self.assertEqual(InboxJob.model_validate_json(jobs.set.call_args.args[1]).status, "cancelled")
+        sync.assert_not_called()
+
 
 @skipUnless(os.getenv("RUN_REDIS_TESTS") == "1", "Requires local Redis")
 class QueueIntegrationTests(TestCase):

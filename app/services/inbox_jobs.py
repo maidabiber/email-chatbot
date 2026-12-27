@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from celery import Celery
@@ -7,8 +8,11 @@ from kombu.exceptions import OperationalError
 from redis import Redis
 from redis.exceptions import RedisError
 
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
 from app.database import SessionLocal
-from app.models import User
+from app.models import EmailAccount, User
 from app.schemas.gmail import InboxJob
 from app.services.inbox_indexing import sync_and_index
 
@@ -31,8 +35,8 @@ def job_key(user_id: int, job_id: UUID) -> str:
     return f"inbox:{user_id}:{job_id}"
 
 
-def queue_inbox(user_id: int, account_id: int) -> InboxJob:
-    job = InboxJob(job_id=uuid4(), account_id=account_id, status="queued")
+def queue_inbox(user_id: int, account_id: int, *, scheduled: bool = False) -> InboxJob:
+    job = InboxJob(job_id=uuid4(), account_id=account_id, status="queued", scheduled=scheduled)
     key = job_key(user_id, job.job_id)
     try:
         jobs.set(key, job.model_dump_json(), ex=JOB_TTL)
@@ -73,6 +77,16 @@ def run_inbox(self, user_id: int, account_id: int) -> None:
             user = db.get(User, user_id)
             if user is None or user.deleted_at is not None or not user.google_sub:
                 raise HTTPException(403, "Account unavailable.")
+            if job.scheduled:
+                # Wait for dispatch to commit and skip jobs disabled while queued.
+                active = db.scalar(select(EmailAccount).where(
+                    EmailAccount.id == account_id,
+                    EmailAccount.user_id == user_id,
+                ).with_for_update())
+                if not active or active.next_sync_at is None or active.last_sync_job_id != job_id:
+                    job.status = "cancelled"
+                    jobs.set(key, job.model_dump_json(), ex=JOB_TTL, xx=True)
+                    return
             job.result = sync_and_index(db, user_id, account_id)
             job.status = "partial" if job.result.failed_email_ids else "completed"
     except Exception as exc:
@@ -81,3 +95,46 @@ def run_inbox(self, user_id: int, account_id: int) -> None:
         job.status = "failed"
         job.error = "Inbox processing failed. Check the Gmail connection and local model."
     jobs.set(key, job.model_dump_json(), ex=JOB_TTL, xx=True)
+
+
+SYNC_INTERVAL = timedelta(minutes=15)
+celery_app.conf.beat_schedule = {
+    "check-inbox-schedules": {
+        "task": "inbox.dispatch_due",
+        "schedule": 60.0,
+        "options": {"expires": 55},
+    }
+}
+
+
+def dispatch_due(db: Session, now: datetime) -> int:
+    """Lock due accounts until the next run and job ID have been recorded."""
+    due = select(EmailAccount).join(EmailAccount.user).where(
+        EmailAccount.next_sync_at <= now,
+        EmailAccount.encrypted_refresh_token.is_not(None),
+        func.lower(EmailAccount.provider) == "gmail",
+        User.deleted_at.is_(None),
+        User.google_sub.is_not(None),
+    ).order_by(EmailAccount.id).with_for_update(of=EmailAccount, skip_locked=True)
+    count = 0
+    for account in db.scalars(due):
+        if account.last_sync_job_id:
+            try:
+                previous = get_job(account.user_id, account.last_sync_job_id)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+            else:
+                if previous.status in ("queued", "running"):
+                    continue
+        job = queue_inbox(account.user_id, account.id, scheduled=True)
+        account.next_sync_at = now + SYNC_INTERVAL
+        account.last_sync_job_id = job.job_id
+        count += 1
+    return count
+
+
+@celery_app.task(name="inbox.dispatch_due")
+def dispatch_scheduled_inboxes() -> int:
+    with SessionLocal.begin() as db:
+        return dispatch_due(db, datetime.now(timezone.utc))
