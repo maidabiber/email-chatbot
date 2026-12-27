@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 import requests
 import truststore
 
-MODEL_DIR = Path(__file__).resolve().parents[1] / ".models" / "multilingual-e5-small"
+MODEL_DIR = Path(__file__).resolve().parents[2] / ".models" / "multilingual-e5-small"
 REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
 BASE_URL = f"https://huggingface.co/Xenova/multilingual-e5-small/resolve/{REVISION}"
 FILES = {

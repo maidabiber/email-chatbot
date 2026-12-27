@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from onnxruntime import InferenceSession, SessionOptions
 from tokenizers import Tokenizer
 
-MODEL_DIR = Path(__file__).resolve().parents[2] / ".models" / "multilingual-e5-small"
+MODEL_DIR = Path(__file__).resolve().parents[3] / ".models" / "multilingual-e5-small"
 MODEL_ID = "Xenova/multilingual-e5-small:761b726d:quantized"
 DIMENSIONS = 384
 MAX_TOKENS = 512

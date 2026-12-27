@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models import EmailAccount, User
 
-CREDENTIALS_PATH = Path(__file__).resolve().parents[2] / "credentials.json"
+CREDENTIALS_PATH = Path(__file__).resolve().parents[3] / "credentials.json"
 LOGIN_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 REDIRECT_URI = "http://127.0.0.1:8000/auth/google/callback"

@@ -4,12 +4,22 @@ A FastAPI backend for answering questions about indexed Gmail messages and PDFs 
 
 Sign in with Google and link Gmail separately. This project is for local development.
 
+## Repository layout
+
+- `backend/` contains the FastAPI app, migrations, scripts, tests and Python dependencies.
+- `frontend/` is reserved for the React client.
+- The repository root holds Docker Compose, the Python environment (`.venv/`), local models (`.models/`) and private configuration (`.env` and `credentials.json`). Only Docker Compose is tracked among these files.
+
 ## Run locally
+
+Run Python commands from `backend/` after the initial environment setup. Run Docker Compose from the repository root.
 
 Use Python 3.13. From the project root in Windows PowerShell, create a virtual environment on the first run.
 
 ```powershell
 py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements.txt
 ```
 
 Create a local `.env` file with `POSTGRES_PASSWORD` and `GMAIL_TOKEN_KEY`. Generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` after installing dependencies. Keep the key private and stable across restarts.
@@ -19,9 +29,8 @@ Enable the Gmail API and download your Google web OAuth client configuration to 
 Start Docker Desktop, then run the following commands. PostgreSQL uses local port 5432 and Redis uses local port 6380.
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
 docker compose up -d db redis
+Set-Location backend
 python -m alembic upgrade head
 python -m uvicorn app.main:app --reload --no-access-log
 ```
@@ -54,7 +63,7 @@ This saves up to ten recent inbox previews, stores missing message bodies as pla
 
 ## Prepare the inbox in the background
 
-Start Docker Compose and the API as above. In a second terminal activate the virtual environment and start one Celery worker from the project root.
+Start Docker Compose and the API as above. In a second terminal activate the virtual environment and run `Set-Location backend` from the repository root before starting one Celery worker.
 
 ```powershell
 python -m celery -A app.services.inbox_jobs:celery_app worker --pool=solo --concurrency=1 --hostname=inbox@localhost --loglevel=WARNING --without-mingle --without-gossip
@@ -72,10 +81,10 @@ To run the isolated queue test against local Redis, set `$env:RUN_REDIS_TESTS='1
 
 ## Schedule recurring inbox sync
 
-Run `python -m alembic upgrade head` and restart the API and worker. In another activated project terminal run exactly one scheduler alongside the worker.
+Run `python -m alembic upgrade head` and restart the API and worker. In another activated terminal inside `backend/` run exactly one scheduler alongside the worker.
 
 ```powershell
-python -m celery -A app.services.inbox_jobs:celery_app beat --schedule .venv/inbox-beat --loglevel=INFO
+python -m celery -A app.services.inbox_jobs:celery_app beat --schedule ../.venv/inbox-beat --loglevel=INFO
 ```
 
 Automatic imports are off by default. In a signed-in session, use the linked Gmail account ID in `GET /gmail/accounts/1/schedule` to check the settings. Send `PUT /gmail/accounts/1/schedule` with `{"enabled": true}` to opt in or `{"enabled": false}` to disable. Enabling authorizes recurring local storage of message bodies and vectors even after sign-out. Disabling cancels queued automatic work when it reaches the worker. An import already in progress can finish. Saved data remains local.
@@ -127,10 +136,10 @@ For a synthetic end-to-end test, enable both `$env:RUN_PGVECTOR_TESTS='1'` and `
 
 | File | Responsibility |
 | --- | --- |
-| `app/main.py` | Creates the FastAPI app, registers the chat router, and serves the root endpoint. |
-| `app/routers/chat.py` | Handles POST requests to `/chat`. |
-| `app/schemas/chat.py` | Defines the request and response models. |
-| `app/services/chat_service.py` | Calls local Ollama and checks citations. |
+| `backend/app/main.py` | Creates the FastAPI app, registers the chat router, and serves the root endpoint. |
+| `backend/app/routers/chat.py` | Handles POST requests to `/chat`. |
+| `backend/app/schemas/chat.py` | Defines the request and response models. |
+| `backend/app/services/chat_service.py` | Calls local Ollama and checks citations. |
 
 Keep credentials, tokens, and personal email exports out of Git.
 
