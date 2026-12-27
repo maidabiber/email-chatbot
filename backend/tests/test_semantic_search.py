@@ -17,6 +17,7 @@ from app.services.embeddings import MODEL_ID
 @skipUnless(os.getenv("RUN_PGVECTOR_TESTS") == "1", "Requires local pgvector")
 class SemanticSearchTests(TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", LLM_PROVIDER="ollama"))
         self.addCleanup(engine.dispose)
         conn = self.enterContext(engine.connect())
         transaction = conn.begin()

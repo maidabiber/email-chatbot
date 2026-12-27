@@ -16,6 +16,9 @@ def hit(score=0.85):
 
 
 class ChatTests(TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", LLM_PROVIDER="ollama"))
+
     @patch("app.services.chat_service.ask_ollama")
     def test_empty_or_weak_passages_skip_generation(self, ask):
         for results in ([], [hit(0.77)]):

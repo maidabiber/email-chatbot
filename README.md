@@ -1,6 +1,6 @@
 # Email Chatbot
 
-A FastAPI backend for answering questions about indexed Gmail messages and PDFs with local models and source citations.
+A FastAPI backend for answering questions about indexed Gmail messages and PDFs with local retrieval and source citations.
 
 Sign in with Google and link Gmail separately. This project is for local development.
 
@@ -118,6 +118,14 @@ Saved text is stored in plain text and remains local even if the message disappe
 
 ## Ask a question
 
+### Answer provider
+
+Ollama is the default. A Groq key alone does not enable cloud inference. To opt in, set `LLM_PROVIDER=groq` and `GROQ_API_KEY` in the local root `.env` and restart the API. Use `LLM_PROVIDER=ollama` and restart to switch back.
+
+Groq receives the question and selected passages, which can include email subjects, messages and PDF text. This applies to every account served by this API. Only enable it for content you are allowed to share. Groq uses `openai/gpt-oss-20b`. Retrieval and citation checks run locally with either provider. Requests never fall back to a different provider.
+
+### Local setup
+
 Install Ollama, download the model with `ollama pull llama3.2:1b` and start Ollama on the same machine. The API uses `http://127.0.0.1:11434/api/chat`. Install the local E5 model as described below. Sign in and prepare recent email as shown above, or save and index an individual body or PDF.
 
 In [Swagger UI](http://127.0.0.1:8000/docs), open `POST /chat` and send a question. Set the optional `account_id` to search only one of your accounts.
@@ -126,9 +134,9 @@ In [Swagger UI](http://127.0.0.1:8000/docs), open `POST /chat` and send a questi
 {"question": "How much was the electricity bill?"}
 ```
 
-The response contains `answer` and `sources`. When available, one citation includes the email ID, subject, quote and any PDF filename, page and part ID. The API checks up to three indexed passages and uses an initial E5 similarity cutoff of 0.80. An empty sources list means no supported answer was found. Matching keywords in subjects and passage text improve ranking. Chat checks quoted terms, likely names and identifiers before asking Ollama to answer from subjects and passages. Capitalization and the similarity cutoff can cause missed matches. A quote from an email subject has no PDF page or filename. An unavailable local model can return 503.
+The response contains `answer` and `sources`. When available, one citation includes the email ID, subject, quote and any PDF filename, page and part ID. The API checks up to three indexed passages and uses an initial E5 similarity cutoff of 0.80. An empty sources list means no supported answer was found. Matching keywords in subjects and passage text improve ranking. Chat checks quoted terms, likely names and identifiers before asking the selected model to answer from subjects and passages. Capitalization and the similarity cutoff can cause missed matches. A quote from an email subject has no PDF page or filename. An unavailable local model can return 503.
 
-Questions and retrieved text are processed locally. Treat the answer as a draft and check the quote against the original. Matching a quote and checking numeric strings cannot guarantee factual accuracy. This is a single-turn chat without conversation history.
+Treat the answer as a draft and check the quote against the original. Matching a quote and checking numeric strings cannot guarantee factual accuracy. This is a single-turn chat without conversation history.
 
 For a synthetic end-to-end test, enable both `$env:RUN_PGVECTOR_TESTS='1'` and `$env:RUN_OLLAMA_TESTS='1'` in PowerShell and run `python -m unittest tests.test_semantic_search`. The test uses the migrated database, E5 and the local Ollama model.
 
@@ -139,7 +147,7 @@ For a synthetic end-to-end test, enable both `$env:RUN_PGVECTOR_TESTS='1'` and `
 | `backend/app/main.py` | Creates the FastAPI app, registers the chat router, and serves the root endpoint. |
 | `backend/app/routers/chat.py` | Handles POST requests to `/chat`. |
 | `backend/app/schemas/chat.py` | Defines the request and response models. |
-| `backend/app/services/chat_service.py` | Calls local Ollama and checks citations. |
+| `backend/app/services/chat_service.py` | Calls the selected model and checks citations. |
 
 Keep credentials, tokens, and personal email exports out of Git.
 

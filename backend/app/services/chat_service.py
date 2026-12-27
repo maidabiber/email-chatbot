@@ -1,4 +1,5 @@
 import json
+import os
 import re
 
 import requests
@@ -7,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.chat import ChatResponse, Citation
 from app.schemas.search import SearchHit
+from app.services.https import SystemHTTPSAdapter
 
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 MODEL = "llama3.2:1b"
 MIN_SCORE = 0.80  # Initial cutoff for this E5 model, not a probability.
@@ -59,6 +62,54 @@ def ask_ollama(question: str, passages: list[str]) -> Draft:
         raise HTTPException(502, "Invalid response from the local model.") from None
 
 
+def ask_groq(question: str, passages: list[str]) -> Draft:
+    key = os.getenv("GROQ_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(503, "Groq API key is missing.")
+    payload = {
+        "model": "openai/gpt-oss-20b",
+        "temperature": 0,
+        "max_completion_tokens": 1024,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": SYSTEM + ' Return JSON with string fields "answer" and "quote".'},
+            {"role": "user", "content": json.dumps(
+                {"question": question, "passages": passages}, ensure_ascii=False
+            )},
+        ],
+    }
+    try:
+        with requests.Session() as http:
+            http.trust_env = False
+            http.mount("https://", SystemHTTPSAdapter())
+            response = http.post(
+                GROQ_URL, json=payload, headers={"Authorization": f"Bearer {key}"},
+                timeout=(5, 60), allow_redirects=False,
+            )
+    except requests.Timeout:
+        raise HTTPException(504, "Groq timed out.") from None
+    except requests.RequestException:
+        raise HTTPException(503, "Groq is unavailable.") from None
+    if response.status_code == 429:
+        raise HTTPException(429, "Groq rate limit reached. Try again later.")
+    if response.status_code != 200:
+        raise HTTPException(503, "Groq request failed.")
+    try:
+        content = response.json()["choices"][0]["message"]["content"]
+        return Draft.model_validate_json(content)
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise HTTPException(502, "Invalid response from Groq.") from None
+
+
+def request_draft(question: str, passages: list[str]) -> Draft:
+    provider = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
+    if provider == "ollama":
+        return ask_ollama(question, passages)
+    if provider == "groq":
+        return ask_groq(question, passages)
+    raise HTTPException(503, "Unknown LLM provider.")
+
+
 def focus_passages(question: str, passages: list[str]) -> list[str]:
     """Reduce repeated context only when a line closely matches the question."""
     def terms(text: str) -> set[str]:
@@ -106,7 +157,7 @@ def generate_answer(question: str, hits: list[SearchHit]) -> ChatResponse:
             passages.append(passage)
     if not passages:
         return fallback
-    draft = ask_ollama(question, focus_passages(question, passages))
+    draft = request_draft(question, focus_passages(question, passages))
     if not draft.quote or not draft.answer:
         return fallback
     if "://" in draft.quote:
