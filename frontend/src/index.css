@@ -7,7 +7,7 @@ body {
   font: 16px/1.55 "Segoe UI", system-ui, sans-serif;
 }
 
-button, input { font: inherit; color: inherit; }
+button, textarea { font: inherit; color: inherit; }
 button { background: transparent; border: 0; cursor: pointer; }
 button:disabled { cursor: default; }
 button:focus-visible, a:focus-visible { outline: 2px solid #254fcc; }
@@ -44,6 +44,7 @@ nav button[aria-current=true] { background: #dfe5fc; }
 .new span { color: #d74c27; font: 28px/1 Arial; }
 .profile { margin-top: auto; overflow-wrap: anywhere; }
 .profile span {
+  text-transform: uppercase;
   flex: 0 0 38px;
   line-height: 36px;
   text-align: center;
@@ -77,39 +78,67 @@ h1 { font: 400 38px/1.15 Georgia, serif; letter-spacing: -.035em; margin: 0 0 44
   max-width: 88%;
   margin-left: auto;
 }
-.answer { white-space: pre-wrap; margin: 34px 0 24px; }
-article { border-left: 2px solid #385cd5; padding-left: 20px; margin-bottom: 18px; }
-h2 { font-size: 18px; font-weight: 600; margin: 4px 0; }
-blockquote { margin: 0; color: #39435c; font-size: 17px; }
+.answer {
+  white-space: pre-wrap;
+  background: #f2ede5;
+  border-radius: 18px 18px 18px 4px;
+  width: fit-content;
+  max-width: 94%;
+  padding: 13px 20px;
+  margin: 24px 0 20px;
+}
+.question { white-space: pre-wrap; }
 [role=alert] { padding: 12px 6px; font-size: 15px; color: #a63920; }
-.sign-in, .empty { justify-content: center; }
-.sign-in { min-height: 100dvh; align-items: center; }
-.sign-in h1, .empty h1 { margin: 0 0 24px; text-align: center; }
-.sign-in a {
-  background: #254fcc;
-  color: white;
-  text-decoration: none;
-  padding: 12px 24px;
-  border-radius: 12px;
+header {
+  display: flex;
+  align-items: center;
+  padding: 22px 0;
+  border-bottom: 1px solid #e6dfd4;
   font-weight: 600;
 }
-.sign-in a:hover { background: #183b9f; }
-.empty .messages { flex: 0 1 auto; padding: 0; }
-.empty form { width: min(100%, 680px); align-self: center; }
+header > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account { margin-top: auto; border-top: 1px solid #ded9d0; padding: 20px 10px 0; }
+.login { text-decoration: none; font-weight: 600; font-size: 15px; }
+.login:hover { text-decoration: underline; }
+.mobile-login { display: none; }
+.intro { width: fit-content; max-width: 93%; }
+.intro .answer { margin: 0 0 12px; }
+.intro .login {
+  display: inline-block;
+  padding: 8px 14px;
+  border: 1px solid #ccd3e8;
+  background: #fffdf9;
+  border-radius: 14px;
+}
+.notice { padding: 12px 4px; font-size: 15px; }
 form {
   display: flex;
+  align-items: flex-end;
+  gap: 10px;
   border: 1px solid #8295d0;
   border-radius: 17px;
   padding: 9px 10px 9px 20px;
   background: #fffdf9;
 }
 form:focus-within { box-shadow: 0 0 0 2px #d7e1fc; }
-input { min-width: 0; flex: 1; border: 0; background: transparent; outline: none; }
+textarea {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  padding: 8px 0;
+  max-height: 150px;
+}
 form button { display: grid; place-items: center; background: #254fcc; color: white; border-radius: 12px; width: 42px; height: 42px; }
 form button:disabled { opacity: .55; }
 
 @media (max-width: 740px) {
   .screen { display: flex; flex-direction: column; }
+  header { display: none; }
+  .mobile-login { display: block; }
   .menu { display: block; padding: 14px 20px; text-align: left; }
   aside { display: none; }
   aside.open { display: flex; position: absolute; inset: 52px 0 0; z-index: 1; padding-top: 20px; }
