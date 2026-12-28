@@ -79,6 +79,7 @@ class QueueIntegrationTests(TestCase):
             user.deleted_at = None
             user.google_sub = "example"
             job = inbox_jobs.queue_inbox(-101, -102)
+            self.addCleanup(inbox_jobs.jobs.delete, inbox_jobs.latest_key(-101, -102))
             self.addCleanup(inbox_jobs.jobs.delete, inbox_jobs.job_key(-101, job.job_id))
             for _ in range(50):
                 current = inbox_jobs.get_job(-101, job.job_id)
@@ -87,3 +88,4 @@ class QueueIntegrationTests(TestCase):
                 time.sleep(0.1)
             self.assertEqual(current.status, "completed")
             self.assertEqual(current.result, result)
+            self.assertEqual(inbox_jobs.latest_status(-101, -102, None), "completed")

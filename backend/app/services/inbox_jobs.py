@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from uuid import UUID, uuid4
 
 from celery import Celery
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import EmailAccount, User
-from app.schemas.gmail import InboxJob
+from app.schemas.gmail import InboxJob, JobStatus
 from app.services.inbox_indexing import sync_and_index
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,29 @@ def job_key(user_id: int, job_id: UUID) -> str:
     return f"inbox:{user_id}:{job_id}"
 
 
+def latest_key(user_id: int, account_id: int) -> str:
+    return f"inbox:latest:{user_id}:{account_id}"
+
+
+def latest_status(
+    user_id: int, account_id: int, scheduled_id: UUID | None
+) -> JobStatus | Literal["unavailable"] | None:
+    """Look up recent jobs without changing the scheduler's own job pointer."""
+    try:
+        pointer = jobs.get(latest_key(user_id, account_id))
+        job_id = UUID(pointer) if pointer else scheduled_id
+        if job_id is None:
+            return None
+        job = get_job(user_id, job_id)
+        if job.account_id != account_id or job.job_id != job_id:
+            return "unavailable"
+        return job.status
+    except HTTPException as exc:
+        return None if exc.status_code == 404 else "unavailable"
+    except (RedisError, ValueError):
+        return "unavailable"
+
+
 def queue_inbox(user_id: int, account_id: int, *, pages: int = 1, scheduled: bool = False) -> InboxJob:
     job = InboxJob(job_id=uuid4(), account_id=account_id, status="queued", pages=pages, scheduled=scheduled)
     key = job_key(user_id, job.job_id)
@@ -45,6 +69,11 @@ def queue_inbox(user_id: int, account_id: int, *, pages: int = 1, scheduled: boo
         )
     except (RedisError, OperationalError, OSError):
         raise HTTPException(503, "Inbox queue unavailable.") from None
+    try:
+        jobs.set(latest_key(user_id, account_id), str(job.job_id), ex=JOB_TTL)
+    except RedisError:
+        # The job was already published. Do not invite a duplicate submission.
+        logger.warning("Could not record the latest inbox job.")
     return job
 
 

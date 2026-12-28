@@ -1,3 +1,4 @@
+import GmailStatus from './GmailStatus'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import ConversationHistory from './ConversationHistory'
 import ConversationView from './ConversationView'
@@ -211,10 +212,7 @@ export default function App() {
             )}
           </>}
         </nav>
-        {user ? <div className="profile">
-          <span>{user.name.split(/\s+/).map(word => word[0]).slice(0, 2).join('')}</span>
-          {user.name}
-        </div> : <div className="account">{login}</div>}
+        {user ? <GmailStatus key={user.id} userId={user.id} /> : <div className="account">{login}</div>}
       </aside>
       <main>
         <header>

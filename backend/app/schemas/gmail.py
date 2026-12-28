@@ -26,10 +26,20 @@ class IndexSyncResult(SyncResult):
     failed_email_ids: list[int] = Field(default_factory=list)
 
 
+JobStatus = Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+
+
+class GmailAccountStatus(BaseModel):
+    account_id: int
+    email_address: str
+    auto_sync: bool
+    sync_status: JobStatus | Literal["unavailable"] | None
+
+
 class InboxJob(BaseModel):
     job_id: UUID
     account_id: int
-    status: Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+    status: JobStatus
     pages: int = Field(default=1, ge=1, le=5)
     scheduled: bool = False
     result: IndexSyncResult | None = None
