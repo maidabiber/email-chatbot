@@ -2,21 +2,51 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Response
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import EmailAccount, User
 from app.schemas.gmail import (
-    GmailMessage, InboxJob, IndexSyncResult, ScheduleUpdate, SyncResult, SyncSchedule,
+    GmailAccountStatus, GmailMessage, InboxJob, IndexSyncResult, ScheduleUpdate, SyncResult, SyncSchedule,
 )
 from app.services.email_storage import save_messages
 from app.services.gmail_access import select_account
 from app.services.gmail_messages import list_inbox
 from app.services.inbox_indexing import sync_and_index
-from app.services.inbox_jobs import SYNC_INTERVAL, get_job, queue_inbox
+from app.services.inbox_jobs import SYNC_INTERVAL, get_job, latest_status, queue_inbox
 from app.services.oauth_session_service import current_user
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
+
+
+@router.get("/accounts", response_model=list[GmailAccountStatus])
+def gmail_accounts(
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """List connected Gmail accounts and recent background sync status without contacting Google."""
+    response.headers["Cache-Control"] = "private, no-store"
+    user_id = user.id
+    accounts = db.execute(select(
+        EmailAccount.id, EmailAccount.email_address,
+        EmailAccount.next_sync_at, EmailAccount.last_sync_job_id,
+    ).where(
+        EmailAccount.user_id == user_id,
+        func.lower(EmailAccount.provider) == "gmail",
+        EmailAccount.encrypted_refresh_token.is_not(None),
+    ).order_by(EmailAccount.id)).all()
+    db.close()
+    return [
+        GmailAccountStatus(
+            account_id=row.id,
+            email_address=row.email_address,
+            auto_sync=row.next_sync_at is not None,
+            sync_status=latest_status(user_id, row.id, row.last_sync_job_id),
+        )
+        for row in accounts
+    ]
 
 
 @router.get("/messages", response_model=list[GmailMessage])

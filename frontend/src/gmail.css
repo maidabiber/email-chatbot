@@ -1,0 +1,86 @@
+.gmail-status {
+  margin-top: auto;
+  padding: 9px 8px 2px;
+  border-top: 1px solid #ded6ca;
+  flex: 0 0 auto;
+  max-height: min(45%, 320px);
+  overflow: auto;
+}
+.gmail-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.gmail-title > svg { flex: none; }
+.gmail-title small {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  text-align: right;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.gmail-address + .gmail-address { margin-top: 18px; }
+.gmail-title .sync-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 -5px 0 auto;
+  width: auto;
+  padding: 6px 5px;
+  border-radius: 7px;
+}
+.sync-arrow { flex: none; color: #656574; }
+.gmail-address:has(:popover-open) .sync-arrow { transform: rotate(180deg); }
+.gmail-email {
+  display: block;
+  color: #595b66;
+  font-size: 14px;
+  margin-top: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gmail-status [data-status=completed] { color: #30694e; }
+.gmail-status [data-status=running], .gmail-status [data-status=queued] { color: #264abb; }
+.gmail-status [data-status=failed], .gmail-status [data-status=partial] { color: #a63920; }
+.sync-controls {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(180px, 100vw - 24px);
+  padding: 4px;
+  color: inherit;
+  background: #fffdf9;
+  border: 1px solid #e6dfd4;
+  border-radius: 12px;
+  box-shadow: 0 5px 18px #17234214, 0 1px 3px #17234208;
+}
+.sync-controls button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.sync-modes {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid #e6dfd4;
+}
+.sync-modes button[aria-pressed=true] {
+  color: #2347a7;
+  cursor: default;
+}
+.sync-modes span {
+  margin-left: auto;
+  font-size: 12px;
+  color: #686875;
+}
+.sync-controls button:disabled { opacity: .65; }
+.sync-controls small { display: block; margin: 4px 12px; font-size: 13px; }

@@ -56,6 +56,34 @@ class InboxTests(TestCase):
         ))
         self.db.commit()
 
+    @patch("app.services.inbox_jobs.jobs")
+    def test_account_status_lists_only_owned_connections_and_never_calls_google(self, jobs):
+        self.account(3, 1, linked=False)
+        self.account(4, 1)
+        self.account(5, 1)
+        self.db.get(EmailAccount, 5).provider = "outlook"
+        self.db.commit()
+        jobs.get.return_value = None
+        self.client.put("/gmail/accounts/4/schedule", json={"enabled": True})
+        response = self.client.get("/gmail/accounts")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual(response.json(), [
+            {"account_id": 1, "email_address": "mail1@example.com", "auto_sync": False, "sync_status": None},
+            {"account_id": 4, "email_address": "mail4@example.com", "auto_sync": True, "sync_status": None},
+        ])
+        self.send.assert_not_called()
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/gmail/accounts").status_code, 401)
+
+    @patch("app.services.inbox_jobs.jobs")
+    def test_job_status_failure_keeps_account_visible(self, jobs):
+        from redis.exceptions import RedisError
+        jobs.get.side_effect = RedisError("private")
+        result = self.client.get("/gmail/accounts")
+        self.assertEqual(result.json()[0]["sync_status"], "unavailable")
+        self.assertNotIn("private", result.text)
+
     def test_page_limits(self):
         for pages in (0, 6):
             self.assertEqual(self.client.post(f"/gmail/jobs?pages={pages}").status_code, 422)
@@ -297,6 +325,10 @@ class InboxTests(TestCase):
         self.assertEqual(publish.call_args.kwargs["args"], (1, 1))
         self.assertEqual(publish.call_args.kwargs["task_id"], job["job_id"])
         self.assertEqual(self.client.get(path).json(), job)
+        self.assertEqual(self.client.get("/gmail/accounts").json()[0]["sync_status"], "queued")
+        stored.pop("inbox:1:" + job["job_id"])
+        self.assertIsNone(self.client.get("/gmail/accounts").json()[0]["sync_status"])
+        stored["inbox:1:" + job["job_id"]] = json.dumps(job)
         with patch.object(oauth_session_service.client, "get", return_value="2"):
             self.assertEqual(self.client.get(path).status_code, 404)
         self.assertEqual(self.client.post("/gmail/jobs?account_id=2").status_code, 404)

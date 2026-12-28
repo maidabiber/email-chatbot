@@ -28,7 +28,7 @@ aside {
   border-right: 1px solid #ded9d0;
   padding: 38px 18px 24px;
 }
-aside button, .profile, nav small {
+aside button, nav small {
   display: block;
   text-align: left;
   width: 100%;
@@ -115,19 +115,8 @@ aside button:enabled:hover { background: #ece5dd; }
 .rename-buttons button[type=button] { background: transparent; color: #172342; }
 .rename-buttons button[type=button]:enabled:hover { background: #ece5dd; }
 .rename-buttons button[type=submit]:enabled:hover { background: #173dab; }
-.new, .profile { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.new { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .new span { color: #d74c27; font: 28px/1 Arial; }
-.profile { margin-top: auto; overflow-wrap: anywhere; }
-.profile span {
-  text-transform: uppercase;
-  flex: 0 0 38px;
-  line-height: 36px;
-  text-align: center;
-  border: 1px solid;
-  border-radius: 50%;
-  font-size: 14px;
-}
-
 main {
   display: flex;
   flex-direction: column;
