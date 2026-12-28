@@ -111,7 +111,7 @@ export default function ConversationRow({ item, selected, busy, onOpen, onRename
         <h2>Delete conversation?</h2>
         <div id={'delete-info-' + item.id}>
           <p>&ldquo;{item.title}&rdquo;</p>
-          This removes the conversation from your history. Its messages and sources stay in the database.
+          This removes the conversation from your history.
         </div>
         {error && <div role="alert">{error}</div>}
         <div className="rename-buttons">
