@@ -59,6 +59,48 @@ class SemanticSearchTests(TestCase):
         db.commit()
 
     @patch("app.services.semantic_search.embed", return_value=[1.0] + [0.0] * 383)
+    @patch("app.services.chat_service.ask_ollama")
+    def test_follow_up_retrieves_previous_source_without_replaying_chat(self, ask, encode):
+        from app.services.chat_service import Draft
+        from app.schemas.chat import ChatResponse, Citation
+        from app.services.conversation_service import save_turn
+
+        self.db.get(EmailMessage, -1).subject = "Workshop - remote"
+        self.db.get(EmailMessage, -2).subject = "Invoice due Friday"
+        self.db.commit()
+        first = "Where is the workshop?"
+        reply = ChatResponse(answer="Private draft", sources=[Citation(
+            email_id=-1, subject="Workshop - remote", quote="Workshop",
+            part_id=None, filename=None, page=None,
+        )])
+        cid = save_turn(self.db, user_id=-901, question=first, response=reply)
+
+        def send(question):
+            response = self.client.post("/chat", json={
+                "question": question, "conversation_id": cid,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        # The standalone embedding misses the workshop. Only the contextual
+        # search ranks it highly, and a different account also has results.
+        encode.side_effect = lambda text, query: (
+            [0.0, 1.0] if first in text else [1.0, 0.0]
+        ) + [0.0] * 382
+        ask.return_value = Draft(answer="Yes", quote="remote")
+        result = send("Is it remote?")
+        self.assertEqual(result["sources"][0]["email_id"], -1)
+        self.assertEqual(ask.call_args.args[0], "Is it remote?")
+        self.assertIn("Recent source", ask.call_args.args[1][0])
+        self.assertNotIn(first, str(ask.call_args))
+        self.assertNotIn("Private draft", str(ask.call_args))
+        ask.return_value = Draft(answer="Friday", quote="Invoice due Friday")
+        result = send("When is the Invoice due?")
+        self.assertEqual(result["sources"][0]["email_id"], -2)
+        self.assertNotIn("Workshop", str(ask.call_args))
+        self.assertNotIn("Recent source", str(ask.call_args))
+
+    @patch("app.services.semantic_search.embed", return_value=[1.0] + [0.0] * 383)
     def test_rank_owned_passages(self, encode):
         def search(**params):
             response = self.client.post("/emails/search", json={"question": "  bill  ", **params})

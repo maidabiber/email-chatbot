@@ -232,7 +232,7 @@ export default function App() {
           {chat && user && !opening && <ConversationView chat={chat} />}
           {pending && user && <>
             <p className="question">{text.trim()}</p>
-            <p role="status">Searching your mail…</p>
+            <p role="status">{chat ? 'Checking recent sources and your mail…' : 'Searching your mail…'}</p>
           </>}
           {status && <p role="status">{status}</p>}
           <div ref={bottom} />

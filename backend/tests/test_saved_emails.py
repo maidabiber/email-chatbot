@@ -14,6 +14,7 @@ from app.models import Conversation, EmailAccount, EmailMessage, User
 from app.schemas.chat import ChatResponse, Citation
 from app.schemas.email_message import AttachmentInfo
 from app.services import oauth_session_service
+from app.services.conversation_memory import SearchContext, recent_context
 from app.services.conversation_service import save_turn
 
 
@@ -173,6 +174,36 @@ class SavedEmailTests(TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.delete("/conversations/7").status_code, 401)
         self.assertIsNone(self.db.get(Conversation, 7).deleted_at)
+
+    def test_memory_is_bounded_and_scoped_to_conversation_and_account(self):
+        def add(question, ids, cid=None):
+            reply = ChatResponse(answer="Unverified answer", sources=[
+                Citation(email_id=mid, subject="Meeting", part_id=None,
+                         filename=None, page=None, quote="Meeting") for mid in ids
+            ])
+            return save_turn(self.db, user_id=1, question=question,
+                             conversation_id=cid, response=reply)
+
+        cid = add("Too old", [1])
+        add("First", [1, 1], cid)
+        add("No evidence", [], cid)
+        add("Second", [2], cid)
+        add("Another conversation", [1])
+        context = dict(user_id=1, conversation_id=cid)
+        first = SearchContext("First", (1,))
+        second = SearchContext("Second", (2,))
+        self.assertEqual(recent_context(self.db, **context), [first, second])
+        self.assertEqual(recent_context(self.db, account_id=1, **context), [first])
+        self.assertEqual(recent_context(self.db, account_id=2, **context), [second])
+        add("Foreign or missing sources", [1, 4, 999], cid)
+        self.assertEqual(recent_context(self.db, **context), [second])
+        with self.assertRaises(HTTPException) as exc:
+            recent_context(self.db, user_id=2, conversation_id=cid)
+        self.assertEqual(exc.exception.status_code, 404)
+        self.assertEqual(self.client.delete(f"/conversations/{cid}").status_code, 204)
+        with self.assertRaises(HTTPException) as exc:
+            recent_context(self.db, **context)
+        self.assertEqual(exc.exception.status_code, 404)
 
     def test_owner_and_order(self):
         response = self.client.get("/emails")

@@ -8,6 +8,7 @@ from app.schemas.chat import (
 )
 from app.schemas.search import SearchRequest
 from app.services.chat_service import generate_answer
+from app.services.conversation_memory import recent_context
 from app.services.conversation_service import (
     delete_conversation, get_conversation, list_conversations, rename_conversation, save_turn,
 )
@@ -78,14 +79,27 @@ def chat(
     """Answer and save a question. Omit conversation_id to start a new conversation."""
     response.headers["Cache-Control"] = "private, no-store"
     user_id = user.id
+    history = []
     if request.conversation_id is not None:
-        # Reject inaccessible conversations before retrieval or provider calls.
-        get_conversation(db, user_id=user_id, conversation_id=request.conversation_id)
+        history = recent_context(
+            db, user_id=user_id, conversation_id=request.conversation_id,
+            account_id=request.account_id,
+        )
     db.close()
     search = SearchRequest(question=request.question, account_id=request.account_id, limit=3)
     hits = search_passages(db, user_id, search)
+    recent_hits = []
+    if history:
+        # Only carry forward questions about the last cited email, not earlier topics.
+        db.close()
+        ids = history[-1].email_ids
+        context = " ".join(turn.question for turn in history if turn.email_ids == ids)
+        recent_hits = search_passages(
+            db, user_id, search.model_copy(update={"limit": 2}),
+            email_ids=ids, context=context,
+        )
     db.close()  # Release the connection before calling the model.
-    answer = generate_answer(request.question, hits)
+    answer = generate_answer(request.question, hits, recent_hits=recent_hits)
     conversation_id = save_turn(
         db, user_id=user_id, conversation_id=request.conversation_id,
         question=request.question, response=answer,

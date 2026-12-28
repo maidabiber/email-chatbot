@@ -25,6 +25,22 @@ If no passage answers the question, return empty strings for both fields.
 Never invent amounts, dates or source details."""
 
 
+MEMORY_GUIDANCE = """
+The current question may omit its subject. Resolve it using the email marked
+recent_source (Recent source), even when the question contains no names.
+Use the subject of that email to identify the specific item being discussed.
+For an implied follow-up, ignore other emails and unrelated recommendations.
+If the question explicitly switches topics, answer from the matching new source.
+Answer directly in natural language. For yes/no questions give a short sentence.
+When a title names relevant items without spelling out requirements, report
+what the title lists, without claiming unstated requirements."""
+RECENT = "Recent source\n"
+
+
+def system_prompt(passages: list[str]) -> str:
+    return SYSTEM + MEMORY_GUIDANCE if any(p.startswith(RECENT) for p in passages) else SYSTEM
+
+
 class Draft(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -39,7 +55,7 @@ def ask_ollama(question: str, passages: list[str]) -> Draft:
         "format": Draft.model_json_schema(),
         "options": {"temperature": 0, "num_predict": 384, "num_ctx": 4096},
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": system_prompt(passages)},
             {"role": "user", "content": json.dumps(
                 {"question": question, "passages": passages}, ensure_ascii=False
             )},
@@ -68,11 +84,15 @@ def ask_groq(question: str, passages: list[str]) -> Draft:
         raise HTTPException(503, "Groq API key is missing.")
     evidence = []
     for passage in passages:
+        recent = passage.startswith(RECENT)
+        passage = passage.removeprefix(RECENT)
         subject, separator, text = passage.removeprefix("Subject: ").partition("\nText: ")
         if separator and passage.startswith("Subject: "):
             evidence.append({"subject": subject, "text": text})
         else:
             evidence.append({"text": passage})
+        if recent:
+            evidence[-1]["recent_source"] = True
     payload = {
         "model": "openai/gpt-oss-20b",
         "temperature": 0,
@@ -92,7 +112,7 @@ def ask_groq(question: str, passages: list[str]) -> Draft:
             },
         },
         "messages": [
-            {"role": "system", "content": SYSTEM + (
+            {"role": "system", "content": system_prompt(passages) + (
                 ' Return JSON with string fields "answer" and "quote".'
                 ' Choose evidence first. If a subject directly answers the question,'
                 ' copy that subject into quote and ignore all body text.'
@@ -161,7 +181,9 @@ def focus_passages(question: str, passages: list[str]) -> list[str]:
     return sorted(lines, key=lines.get, reverse=True)[:3]
 
 
-def generate_answer(question: str, hits: list[SearchHit]) -> ChatResponse:
+def generate_answer(
+    question: str, hits: list[SearchHit], *, recent_hits: list[SearchHit] | None = None
+) -> ChatResponse:
     fallback = ChatResponse(answer=NO_ANSWER, sources=[])
     # Explicit quotes, mixed-case identifiers and capitalized names inside
     # a sentence are useful safeguards against topically similar wrong sources.
@@ -174,7 +196,9 @@ def generate_answer(question: str, hits: list[SearchHit]) -> ChatResponse:
     # Long tracking links consume context and can contain unrelated names.
     candidates = []
     passages = []
-    for hit in hits:
+    recent_hits = recent_hits or []
+    recent_ids = {hit.email_id for hit in recent_hits}
+    for hit in [*recent_hits, *hits]:
         if hit.score < MIN_SCORE:
             continue
         clean = re.sub(r"https?://\S+", "", hit.text).strip()
@@ -184,13 +208,17 @@ def generate_answer(question: str, hits: list[SearchHit]) -> ChatResponse:
             for anchor in anchors
         ):
             continue
-        candidates.append(hit)
-        passage = f"Subject: {hit.subject}\nText: {clean}"
+        if hit not in candidates:
+            candidates.append(hit)
+        marker = RECENT if hit.email_id in recent_ids else ""
+        passage = f"{marker}Subject: {hit.subject}\nText: {clean}"
         if passage not in passages:
             passages.append(passage)
     if not passages:
         return fallback
-    draft = request_draft(question, focus_passages(question, passages))
+    if not any(p.startswith(RECENT) for p in passages):
+        passages = focus_passages(question, passages)
+    draft = request_draft(question, passages)
     if not draft.quote or not draft.answer:
         return fallback
     if "://" in draft.quote:
@@ -220,7 +248,9 @@ def generate_answer(question: str, hits: list[SearchHit]) -> ChatResponse:
     # For short comma-separated lists, prefer verified evidence to unsupported items.
     answer = draft.answer
     items = re.split(r",\s*(?:and\s+)?|\s+and\s+", answer.rstrip("."), flags=re.I)
-    if "," in answer and all(0 < len(item.split()) <= 4 for item in items):
+    # A single comma can also separate clauses in a natural-language answer.
+    list_like = len(items) >= 3 or (len(items) == 2 and all(len(i.split()) == 1 for i in items))
+    if "," in answer and list_like and all(0 < len(item.split()) <= 4 for item in items):
         if any(item.strip().casefold() not in citation.quote.casefold() for item in items):
             answer = citation.quote
     return ChatResponse(answer=answer, sources=[citation])
