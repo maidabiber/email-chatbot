@@ -10,9 +10,11 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.main import app
-from app.models import EmailAccount, EmailMessage, User
+from app.models import Conversation, EmailAccount, EmailMessage, User
+from app.schemas.chat import ChatResponse, Citation
 from app.schemas.email_message import AttachmentInfo
 from app.services import oauth_session_service
+from app.services.conversation_service import save_turn
 
 
 class SavedEmailTests(TestCase):
@@ -21,7 +23,7 @@ class SavedEmailTests(TestCase):
                                connect_args={"check_same_thread": False})
         self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine)
-        db = self.enterContext(Session(engine))
+        db = self.db = self.enterContext(Session(engine))
         app.dependency_overrides[get_db] = lambda: db
         self.addCleanup(app.dependency_overrides.pop, get_db)
         self.client = self.enterContext(TestClient(app))
@@ -51,6 +53,52 @@ class SavedEmailTests(TestCase):
                 subject=subject, sender=sender, snippet=snippet,
             ))
         db.commit()
+
+    def test_conversation_list_is_private_and_sorted_by_activity(self):
+        for cid, owner, day in [(1, 1, 3), (2, 1, 2), (3, 1, 2), (4, 2, 4)]:
+            self.db.add(Conversation(
+                id=cid, user_id=owner, title=f"Chat {cid}",
+                updated_at=datetime(2026, 1, day, tzinfo=timezone.utc),
+            ))
+        self.db.commit()
+        response = self.client.get("/conversations")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual([item["id"] for item in response.json()], [1, 3, 2])
+        self.assertEqual(set(response.json()[0]), {"id", "title", "updated_at"})
+        page = self.client.get("/conversations?limit=1&offset=1")
+        self.assertEqual(page.json(), response.json()[1:2])
+        self.login.return_value = "3"
+        self.assertEqual(self.client.get("/conversations").json(), [])
+
+    def test_conversation_list_validates_pagination_and_requires_login(self):
+        for query in ["limit=0", "limit=101", "offset=-1"]:
+            self.assertEqual(self.client.get("/conversations?" + query).status_code, 422)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/conversations").status_code, 401)
+
+    def test_open_conversation_restores_messages_and_citations_for_owner_only(self):
+        reply = ChatResponse(answer="Monday", sources=[Citation(
+            email_id=1, subject="Interview", quote="Monday",
+            part_id=None, filename=None, page=None,
+        )])
+        cid = save_turn(self.db, user_id=1, question="When?", response=reply)
+        save_turn(self.db, user_id=1, question="Where?", conversation_id=cid,
+                  response=ChatResponse(answer="Unknown", sources=[]))
+        url = f"/conversations/{cid}"
+        result = self.client.get(url)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers["cache-control"], "private, no-store")
+        messages = result.json()["messages"]
+        self.assertEqual([m["content"] for m in messages],
+                         ["When?", "Monday", "Where?", "Unknown"])
+        self.assertEqual([m["role"] for m in messages], ["user", "assistant"] * 2)
+        self.assertEqual(messages[1]["sources"], reply.model_dump()["sources"])
+        self.login.return_value = "2"
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(url).json(), self.client.get(f"{url}0").json())
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(url).status_code, 401)
 
     def test_owner_and_order(self):
         response = self.client.get("/emails")
@@ -497,3 +545,40 @@ class SavedEmailTests(TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.post("/chat", json=data).status_code, 401)
         self.assertEqual(search.call_count, 1)
+
+    @patch("app.routers.chat.search_passages", return_value=[])
+    @patch("app.routers.chat.generate_answer")
+    def test_chat_saves_and_continues_only_the_requested_conversation(self, generate, search):
+        citation = Citation(email_id=1, subject="Meeting", part_id=None, filename=None,
+                            page=None, quote="Room 3")
+        generate.return_value = ChatResponse(answer="Room 3", sources=[citation])
+        first = self.client.post("/chat", json={"question": "Where?"})
+        self.assertEqual(first.status_code, 200)
+        chat_id = first.json()["conversation_id"]
+        second = self.client.post("/chat", json={"question": "Which room?", "conversation_id": chat_id})
+        self.assertEqual(second.json()["conversation_id"], chat_id)
+        third = self.client.post("/chat", json={"question": "New chat?"})
+        self.assertNotEqual(third.json()["conversation_id"], chat_id)
+        chat = self.db.get(Conversation, chat_id)
+        self.assertEqual(chat.user_id, 1)
+        self.assertEqual([m.content for m in chat.messages],
+                         ["Where?", "Room 3", "Which room?", "Room 3"])
+        self.assertEqual(chat.messages[1].sources, first.json()["sources"])
+
+    @patch("app.routers.chat.search_passages", return_value=[])
+    @patch("app.routers.chat.generate_answer")
+    def test_invalid_or_foreign_chat_is_rejected_before_search(self, generate, search):
+        other = Conversation(user_id=2, title="Private")
+        self.db.add(other)
+        self.db.commit()
+        for chat_id, code in [(other.id, 404), (9999, 404), (0, 422), (True, 422)]:
+            response = self.client.post("/chat", json={"question": "Hi", "conversation_id": chat_id})
+            self.assertEqual(response.status_code, code)
+        search.assert_not_called()
+        generate.assert_not_called()
+
+    @patch("app.routers.chat.search_passages", return_value=[])
+    @patch("app.routers.chat.generate_answer", side_effect=HTTPException(503, "Unavailable"))
+    def test_provider_failure_does_not_start_a_conversation(self, generate, search):
+        self.assertEqual(self.client.post("/chat", json={"question": "Hello"}).status_code, 503)
+        self.assertEqual(self.db.query(Conversation).count(), 0)

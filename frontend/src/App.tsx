@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import ConversationView from './ConversationView'
-import { ask, currentUser, type Conversation, type User } from './chat'
+import { ask, currentUser, listChats, openChat, type Summary, type Conversation, type User } from './chat'
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [status, setStatus] = useState('Checking your session…')
-  const [chats, setChats] = useState<Conversation[]>([])
-  const [selected, setSelected] = useState<string | null>(null)
+  const [chats, setChats] = useState<Summary[]>([])
+  const [chat, setChat] = useState<Conversation | null>(null)
+  const [opening, setOpening] = useState(false)
+  const [offset, setOffset] = useState(0)
+  const [more, setMore] = useState(false)
+  const [historyStatus, setHistoryStatus] = useState<'loading' | 'error' | 'ready'>('loading')
+  const [retry, setRetry] = useState(0)
   const [menu, setMenu] = useState(false)
   const [text, setText] = useState('')
   const [pending, setPending] = useState(false)
@@ -15,7 +20,7 @@ export default function App() {
   const input = useRef<HTMLTextAreaElement>(null)
   const [needsLogin, setNeedsLogin] = useState(false)
   const previousUser = useRef<number | undefined>(undefined)
-  const chat = chats.find(item => item.id === selected)
+  const busy = pending || opening
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
 
@@ -43,7 +48,9 @@ export default function App() {
 
   useEffect(() => {
     setChats([])
-    setSelected(null)
+    setChat(null)
+    setOffset(0)
+    setMore(false)
     setMenu(false)
     if (previousUser.current !== undefined) setText('')
     previousUser.current = user?.id
@@ -55,19 +62,67 @@ export default function App() {
     bottom.current?.scrollIntoView({ block: 'nearest' })
   }, [chat, pending])
 
-  function select(id: string | null) {
-    setSelected(id)
+  const userId = user?.id
+  useEffect(() => {
+    if (userId === undefined) return
+    const controller = new AbortController()
+    setHistoryStatus('loading')
+    async function load() {
+      try {
+        const rows = await listChats(offset, controller.signal)
+        const session = await currentUser()
+        if (controller.signal.aborted) return
+        if (session?.id !== userId) {
+          setUser(session)
+          return
+        }
+        setChats(previous => {
+          const items = offset ? previous : []
+          const known = new Set(items.map(item => item.id))
+          return [...items, ...rows.slice(0, 20).filter(item => !known.has(item.id))]
+        })
+        setMore(rows.length > 20)
+        setHistoryStatus('ready')
+      } catch {
+        if (!controller.signal.aborted) setHistoryStatus('error')
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [userId, offset, retry])
+
+  async function select(id: number | null) {
     setNeedsLogin(false)
     setMenu(false)
     setError('')
-    setText('')
-    input.current?.focus()
+    if (id === null) {
+      setChat(null)
+      setText('')
+      input.current?.focus()
+      return
+    }
+    setOpening(true)
+    try {
+      const saved = await openChat(id)
+      const account = await currentUser()
+      if (account?.id !== userId) {
+        setUser(account)
+        return
+      }
+      setChat(saved)
+      setText('')
+    } catch {
+      setError('Could not open this conversation. Please try again.')
+    } finally {
+      setOpening(false)
+      input.current?.focus()
+    }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     const question = text.trim()
-    if (!question || pending) return
+    if (!question || busy) return
     if (!user) {
       setNeedsLogin(true)
       return
@@ -81,7 +136,7 @@ export default function App() {
         setStatus('')
         return
       }
-      const result = await ask(question)
+      const { conversationId, turn } = await ask(question, chat?.id)
       const account = await currentUser()
       if (account?.id !== user.id) {
         setUser(account)
@@ -89,14 +144,20 @@ export default function App() {
         return
       }
       const next = {
-        id: chat?.id ?? crypto.randomUUID(),
-        turns: [...(chat?.turns ?? []), result],
+        id: conversationId,
+        turns: [...(chat?.turns ?? []), turn],
       }
-      setChats(items => [next, ...items.filter(item => item.id !== next.id)])
-      setSelected(next.id)
+      setChat(next)
+      setChats(items => [
+        { id: next.id, title: next.turns[0].question.slice(0, 200) },
+        ...items.filter(item => item.id !== next.id),
+      ])
+      setOffset(0)
+      setRetry(value => value + 1)
       setText('')
-    } catch {
-      setError('Could not get an answer. Check your session and try again.')
+    } catch (err) {
+      setError(err instanceof Error && err.name === 'Error'
+        ? err.message : 'Could not reach the server. Please try again.')
     } finally {
       setPending(false)
       input.current?.focus()
@@ -114,15 +175,26 @@ export default function App() {
         {menu ? 'Close' : '☰  Conversations'}
       </button>
       <aside className={menu ? 'open' : ''}>
-        <button className="new" disabled={pending} onClick={() => select(null)}>
+        <button className="new" disabled={busy} onClick={() => select(null)}>
           <span aria-hidden="true">+</span> New conversation
         </button>
         <nav aria-label="Conversations">
-          {chats.length > 0 && <small>This session</small>}
-          {chats.map(item => (
-            <button key={item.id} aria-current={selected === item.id} disabled={pending}
-              onClick={() => select(item.id)}>{item.turns[0].question}</button>
-          ))}
+          {user && <>
+            {chats.length > 0 && <small>Recent conversations</small>}
+            {chats.map(item => (
+              <button key={item.id} aria-current={chat?.id === item.id} disabled={busy}
+                title={item.title} onClick={() => select(item.id)}>{item.title}</button>
+            ))}
+            {historyStatus === 'loading' && <small role="status">Loading conversations...</small>}
+            {historyStatus === 'error' && (
+              <button disabled={busy} onClick={() => setRetry(value => value + 1)}>
+                Retry loading conversations
+              </button>
+            )}
+            {more && historyStatus === 'ready' && (
+              <button disabled={busy} onClick={() => setOffset(offset + 20)}>Show older chats</button>
+            )}
+          </>}
         </nav>
         {user ? <div className="profile">
           <span>{user.name.split(/\s+/).map(word => word[0]).slice(0, 2).join('')}</span>
@@ -131,17 +203,18 @@ export default function App() {
       </aside>
       <main>
         <header>
-          <span>{chat?.turns[0].question ?? 'New chat'}</span>
+          <span>{chat?.turns[0]?.question ?? 'New chat'}</span>
         </header>
         <div className="messages" role="log" aria-label="Chat messages">
-          {!chat && !pending && user && <h1>{greeting}, {user.name.split(' ')[0]}.</h1>}
+          {!chat && !busy && user && <h1>{greeting}, {user.name.split(' ')[0]}.</h1>}
           {!user && !status && !needsLogin && (
             <div className="intro">
               <p className="answer">Sign in to search your emails and PDFs.</p>
               <div className="mobile-login">{login}</div>
             </div>
           )}
-          {chat && <ConversationView chat={chat} />}
+          {opening && <p role="status">Opening conversation...</p>}
+          {chat && user && !opening && <ConversationView chat={chat} />}
           {pending && user && <>
             <p className="question">{text.trim()}</p>
             <p role="status">Searching your mail…</p>
@@ -157,7 +230,7 @@ export default function App() {
         )}
         <form onSubmit={submit}>
           <textarea ref={input} rows={1} aria-label="Ask about your mail" placeholder="Ask about your mail…"
-            value={pending ? '' : text} readOnly={pending} maxLength={1000}
+            value={pending ? '' : text} readOnly={busy} maxLength={1000}
             onChange={e => {
               setText(e.target.value)
               setNeedsLogin(false)
@@ -168,7 +241,7 @@ export default function App() {
                 e.currentTarget.form?.requestSubmit()
               }
             }} />
-          <button type="submit" disabled={pending || !text.trim()} aria-label="Send question">
+          <button type="submit" disabled={busy || !text.trim()} aria-label="Send question">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 3l19 9-19 9 4-9zM7 12h15" />

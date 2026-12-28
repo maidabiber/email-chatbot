@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
 if TYPE_CHECKING:
+    from app.models.conversation import Conversation
     from app.models.email_account import EmailAccount
 
 
@@ -37,3 +38,5 @@ class User(Base):
     email_accounts: Mapped[list["EmailAccount"]] = relationship(
         back_populates="user"
     )
+
+    conversations: Mapped[list["Conversation"]] = relationship(back_populates="user")

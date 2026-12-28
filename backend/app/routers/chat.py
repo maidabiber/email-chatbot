@@ -1,29 +1,67 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
-from app.schemas.chat import ChatRequest, ChatResponse
+from app.schemas.chat import (
+    ChatRequest, ConversationDetail, ConversationSummary, SavedChatResponse,
+)
 from app.schemas.search import SearchRequest
 from app.services.chat_service import generate_answer
+from app.services.conversation_service import get_conversation, list_conversations, save_turn
 from app.services.oauth_session_service import current_user
 from app.services.semantic_search import search_passages
 
 router = APIRouter()
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.get("/conversations", response_model=list[ConversationSummary])
+def conversations(
+    response: Response,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """List the signed-in user's conversations by most recent activity."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return list_conversations(db, user_id=user.id, limit=limit, offset=offset)
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
+def conversation_detail(
+    conversation_id: int,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Read a saved conversation with messages and citations in their original order."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return get_conversation(db, user_id=user.id, conversation_id=conversation_id)
+
+
+@router.post("/chat", response_model=SavedChatResponse)
 def chat(
     request: ChatRequest,
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Answer a question using the signed-in user's indexed passages."""
+    """Answer and save a question. Omit conversation_id to start a new conversation."""
     response.headers["Cache-Control"] = "private, no-store"
     user_id = user.id
+    if request.conversation_id is not None:
+        # Reject inaccessible conversations before retrieval or provider calls.
+        get_conversation(db, user_id=user_id, conversation_id=request.conversation_id)
     db.close()
     search = SearchRequest(question=request.question, account_id=request.account_id, limit=3)
     hits = search_passages(db, user_id, search)
-    db.close()  # Do not hold a database connection while the local model runs.
-    return generate_answer(request.question, hits)
+    db.close()  # Release the connection before calling the model.
+    answer = generate_answer(request.question, hits)
+    conversation_id = save_turn(
+        db, user_id=user_id, conversation_id=request.conversation_id,
+        question=request.question, response=answer,
+    )
+    return SavedChatResponse(
+        conversation_id=conversation_id, answer=answer.answer, sources=answer.sources
+    )
