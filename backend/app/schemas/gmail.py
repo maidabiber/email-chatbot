@@ -23,6 +23,9 @@ class IndexSyncResult(SyncResult):
     bodies_saved: int = 0
     ready: int = 0
     empty: int = 0
+    pdfs_ready: int = 0
+    pdfs_empty: int = 0
+    pdfs_failed: int = 0
     failed_email_ids: list[int] = Field(default_factory=list)
 
 

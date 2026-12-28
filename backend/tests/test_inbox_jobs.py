@@ -16,11 +16,12 @@ class WorkerTests(TestCase):
         user = session.return_value.__enter__.return_value.get.return_value
         user.deleted_at = None
         user.google_sub = "example"
-        for status in ("completed", "partial", "failed"):
+        for status, pdf_errors in (("completed", 0), ("partial", 0), ("partial", 1), ("failed", 0)):
             job = InboxJob(job_id=uuid4(), account_id=2, status="queued", pages=2)
             jobs.get.return_value = job.model_dump_json()
             sync.return_value = IndexSyncResult(
-                fetched=1, saved=1, skipped=0, failed_email_ids=[7] if status == "partial" else []
+                fetched=1, saved=1, skipped=0, pdfs_failed=pdf_errors,
+                failed_email_ids=[7] if status == "partial" and not pdf_errors else []
             )
             if status == "failed":
                 sync.side_effect = ValueError("private message")

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Index, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -27,6 +27,7 @@ class EmailMessage(Base):
     sender: Mapped[str] = mapped_column(Text)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     snippet: Mapped[str] = mapped_column(Text)
+    pdfs_scanned: Mapped[bool] = mapped_column(server_default=false())
     body: Mapped[str | None] = mapped_column(Text, deferred=True)
 
     account: Mapped["EmailAccount"] = relationship(back_populates="messages")

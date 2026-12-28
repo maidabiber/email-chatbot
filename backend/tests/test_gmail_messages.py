@@ -84,6 +84,66 @@ class InboxTests(TestCase):
         self.assertEqual(result.json()[0]["sync_status"], "unavailable")
         self.assertNotIn("private", result.text)
 
+    @patch("app.services.vector_storage.embed", return_value=[0.5] * 384)
+    @patch("app.services.attachments.fetch_json")
+    def test_automatic_import_reuses_pdf_and_skips_unrelated_files(self, download, encode):
+        from base64 import urlsafe_b64encode
+        from app.models import ChunkVector, EmailAttachment
+        from tests.test_pdf_text import sample_pdf
+
+        self.items = ["1"]
+        pdf = sample_pdf()
+        download.return_value = {"data": urlsafe_b64encode(pdf).decode()}
+        parts = [
+            {"partId": "1", "mimeType": "image/png", "filename": "icon.png",
+             "body": {"size": 12, "attachmentId": "image"}},
+            {"partId": "2", "mimeType": "application/pdf", "filename": "bad.pdf",
+             "body": {"size": 3, "data": "YmFk"}},
+            {"partId": "3", "mimeType": "application/pdf", "filename": "invoice.pdf",
+             "body": {"size": len(pdf), "attachmentId": "invoice"}},
+        ]
+
+        def reply(request, **kwargs):
+            response = self.reply(request, **kwargs)
+            if "format=full" in request.url:
+                response._content = json.dumps({"payload": {
+                    "mimeType": "multipart/mixed", "parts": parts
+                }}).encode()
+            return response
+
+        self.send.side_effect = reply
+        path = "/gmail/sync-and-index"
+        for _ in range(2):
+            result = self.client.post(path).json()
+            self.assertEqual((result["pdfs_ready"], result["pdfs_failed"], result["empty"]), (1, 1, 1))
+        download.assert_called_once()
+        self.assertTrue(download.call_args.args[1].endswith("/attachments/invoice"))
+        encode.assert_called_once_with("Invoice 123")
+        vector = self.db.scalars(select(ChunkVector)).one()
+        self.assertEqual((vector.source_key, vector.page), ("3", 1))
+        self.assertEqual(self.db.scalars(select(EmailAttachment)).one().filename, "invoice.pdf")
+
+    @patch("app.services.vector_storage.embed", return_value=[0.5] * 384)
+    def test_pdf_backfill_for_an_existing_body_only_needs_one_scan(self, encode):
+        from base64 import urlsafe_b64encode
+        from tests.test_pdf_text import sample_pdf
+
+        self.items = ["1"]
+        self.client.post("/gmail/sync")
+        self.db.scalar(select(EmailMessage)).body = "Existing text"
+        self.db.commit()
+        pdf = sample_pdf()
+        source = ("https://gmail.googleapis.com/example", {
+            "partId": "1", "mimeType": "application/pdf", "filename": "old.pdf",
+            "body": {"size": len(pdf), "data": urlsafe_b64encode(pdf).decode()},
+        })
+        with patch("app.services.inbox_indexing.message_payload", return_value=source) as fetch:
+            for _ in range(2):
+                result = self.client.post("/gmail/sync-and-index").json()
+                self.assertEqual((result["bodies_saved"], result["ready"], result["pdfs_ready"]), (0, 1, 1))
+            fetch.assert_called_once()
+        self.assertEqual(encode.call_count, 2)
+
     def test_page_limits(self):
         for pages in (0, 6):
             self.assertEqual(self.client.post(f"/gmail/jobs?pages={pages}").status_code, 422)
@@ -248,6 +308,7 @@ class InboxTests(TestCase):
         self.assertEqual(result.json(), {
             "fetched": 2, "saved": 0, "skipped": 2, "bodies_saved": 2,
             "ready": 2, "empty": 0, "failed_email_ids": [],
+            "pdfs_ready": 0, "pdfs_empty": 0, "pdfs_failed": 0,
         })
         self.assertEqual(encode.call_count, 2)
         urls = [call.args[0].url for call in self.send.call_args_list]

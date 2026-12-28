@@ -10,7 +10,7 @@ test('missing history never implies a successful sync', () => {
 
 test('active, partial and completed jobs have distinct labels', () => {
   assert.equal(describeSync({ sync_status: 'running' }), 'Syncing…')
-  assert.equal(describeSync({ sync_status: 'partial' }), 'Some emails failed to sync')
+  assert.equal(describeSync({ sync_status: 'partial' }), 'Sync incomplete')
   assert.equal(describeSync({ sync_status: 'completed' }), 'Sync completed')
 })
 

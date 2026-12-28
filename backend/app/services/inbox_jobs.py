@@ -117,7 +117,7 @@ def run_inbox(self, user_id: int, account_id: int) -> None:
                     jobs.set(key, job.model_dump_json(), ex=JOB_TTL, xx=True)
                     return
             job.result = sync_and_index(db, user_id, account_id, pages=job.pages)
-            job.status = "partial" if job.result.failed_email_ids else "completed"
+            job.status = "partial" if job.result.failed_email_ids or job.result.pdfs_failed else "completed"
     except Exception as exc:
         # Keep credentials, database errors and message text out of job results.
         logger.warning("Inbox job %s failed (%s)", job_id, type(exc).__name__)

@@ -2,7 +2,7 @@ const labels = {
   queued: 'Sync queued',
   running: 'Syncing…',
   completed: 'Sync completed',
-  partial: 'Some emails failed to sync',
+  partial: 'Sync incomplete',
   failed: 'Sync failed',
   cancelled: 'Sync cancelled',
   unavailable: 'Sync status unavailable',
