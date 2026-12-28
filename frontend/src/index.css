@@ -39,7 +39,76 @@ nav { overflow: auto; }
 nav small { margin-top: 32px; }
 nav button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 aside button:enabled:hover { background: #ece5dd; }
-nav button[aria-current=true] { background: #dfe5fc; }
+.chat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38px;
+  border-radius: 10px;
+}
+.chat-row:has([aria-current=true]) { background: #dfe5fc; }
+.chat-row .actions { padding: 0; font-size: 21px; text-align: center; }
+.chat-row:has(:popover-open) .actions { background: #1723420c; }
+.chat-actions {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  width: 142px;
+  border: 1px solid #e6dfd4;
+  border-radius: 12px;
+  color: inherit;
+  background: #fffdf9;
+  box-shadow: 0 5px 18px #17234214, 0 1px 3px #17234208;
+}
+.chat-actions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+.chat-actions button:enabled:hover { background: #f4f0e9; }
+.chat-row dialog {
+  border: 1px solid #ded9d0;
+  color: inherit;
+  background: #fcf9f3;
+  width: min(420px, 92vw);
+  border-radius: 18px;
+  padding: 24px;
+  box-shadow: 0 14px 54px #17234222;
+}
+.chat-row dialog::backdrop { background: #17234245; }
+.chat-actions .delete-action { color: #ab3825; }
+.chat-actions .delete-action:enabled:hover { background: #faeee7; }
+.delete-dialog h2 { margin: 0 0 12px; font-size: 19px; }
+.delete-dialog p { overflow-wrap: anywhere; font-weight: 600; margin: 0 0 12px; }
+.delete-dialog .delete-confirm { background: #ac3824; color: white; }
+.delete-dialog .delete-confirm:enabled:hover { background: #902e1d; }
+.delete-dialog button:disabled { opacity: .55; }
+.chat-row .rename-form {
+  display: block;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}
+.rename-form label { display: block; font-weight: 600; font-size: 19px; }
+.rename-form input {
+  width: 100%;
+  padding: 10px 12px;
+  margin-top: 14px;
+  font: 400 16px/1.5 "Segoe UI", system-ui, sans-serif;
+  color: inherit;
+  background: #fffdf9;
+  border: 1px solid #8295d0;
+  border-radius: 10px;
+  outline-color: #254fcc;
+}
+.rename-buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+.rename-buttons button { width: auto; padding: 8px 18px; }
+.rename-buttons button[type=button] { background: transparent; color: #172342; }
+.rename-buttons button[type=button]:enabled:hover { background: #ece5dd; }
+.rename-buttons button[type=submit]:enabled:hover { background: #173dab; }
 .new, .profile { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .new span { color: #d74c27; font: 28px/1 Arial; }
 .profile { margin-top: auto; overflow-wrap: anywhere; }

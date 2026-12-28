@@ -100,6 +100,80 @@ class SavedEmailTests(TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.get(url).status_code, 401)
 
+    def test_rename_changes_only_the_title_and_survives_another_turn(self):
+        reply = ChatResponse(answer="Monday", sources=[])
+        cid = save_turn(self.db, user_id=1, question="When?", response=reply)
+        self.db.get(Conversation, cid).updated_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        self.db.commit()
+        url = f"/conversations/{cid}"
+        before = self.client.get(url).json()
+        result = self.client.patch(url, json={"title": "  Schedule  "})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers["cache-control"], "private, no-store")
+        self.assertEqual(result.json(), self.client.get("/conversations").json()[0])
+        self.assertEqual(self.client.get(url).json(), {**before, "title": "Schedule"})
+        save_turn(self.db, user_id=1, conversation_id=cid, question="Where?", response=reply)
+        self.assertEqual(self.client.get(url).json()["title"], "Schedule")
+
+    def test_rename_rejects_invalid_titles_and_extra_fields(self):
+        self.db.add(Conversation(id=7, user_id=1, title="Original"))
+        self.db.commit()
+        url = "/conversations/7"
+        for data in [{}, {"title": "  "}, {"title": None}, {"title": "x" * 201},
+                     {"title": "a\nb"}, {"title": "New", "user_id": 2}]:
+            self.assertEqual(self.client.patch(url, json=data).status_code, 422)
+        self.assertEqual(self.client.get(url).json()["title"], "Original")
+        self.assertEqual(self.client.patch(url, json={"title": "x" * 200}).status_code, 200)
+
+    def test_rename_requires_login_and_ownership(self):
+        self.db.add(Conversation(id=7, user_id=2, title="Original"))
+        self.db.commit()
+        for cid in (7, 8):
+            result = self.client.patch(f"/conversations/{cid}", json={"title": "New"})
+            self.assertEqual(result.status_code, 404)
+            self.assertEqual(result.json(), {"detail": "Conversation not found."})
+        self.client.cookies.clear()
+        self.assertEqual(self.client.patch("/conversations/7", json={"title": "New"}).status_code, 401)
+        self.assertEqual(self.db.get(Conversation, 7).title, "Original")
+
+    def test_delete_hides_history_and_blocks_all_access_but_retains_messages(self):
+        reply = ChatResponse(answer="Monday", sources=[Citation(
+            email_id=1, subject="Workshop", quote="Monday",
+            part_id=None, filename=None, page=None,
+        )])
+        cid = save_turn(self.db, user_id=1, question="When?", response=reply)
+        other = save_turn(self.db, user_id=1, question="Where?", response=reply)
+        url = f"/conversations/{cid}"
+        result = self.client.delete(url)
+        self.assertEqual(result.status_code, 204)
+        self.assertEqual(result.content, b"")
+        self.assertEqual([c["id"] for c in self.client.get("/conversations").json()], [other])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.patch(url, json={"title": "New"}).status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        with patch("app.routers.chat.search_passages") as search:
+            result = self.client.post("/chat", json={"question": "Why?", "conversation_id": cid})
+            self.assertEqual(result.status_code, 404)
+            search.assert_not_called()
+        with self.assertRaises(HTTPException) as exc:
+            save_turn(self.db, user_id=1, conversation_id=cid, question="Later?", response=reply)
+        self.assertEqual(exc.exception.status_code, 404)
+        saved = self.db.get(Conversation, cid)
+        self.assertIsNotNone(saved.deleted_at)
+        self.assertEqual([m.content for m in saved.messages], ["When?", "Monday"])
+        self.assertEqual(saved.messages[1].sources, reply.model_dump()["sources"])
+
+    def test_delete_requires_login_and_ownership(self):
+        self.db.add(Conversation(id=7, user_id=2, title="Original"))
+        self.db.commit()
+        for cid in (7, 8):
+            result = self.client.delete(f"/conversations/{cid}")
+            self.assertEqual(result.status_code, 404)
+            self.assertEqual(result.json(), {"detail": "Conversation not found."})
+        self.client.cookies.clear()
+        self.assertEqual(self.client.delete("/conversations/7").status_code, 401)
+        self.assertIsNone(self.db.get(Conversation, 7).deleted_at)
+
     def test_owner_and_order(self):
         response = self.client.get("/emails")
         self.assertEqual(response.status_code, 200)

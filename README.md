@@ -140,6 +140,8 @@ Treat the answer as a draft and check the quote against the original. Matching a
 
 GET /conversations returns the signed-in user's conversation summaries (id, title, updated_at), most recently active first. Use limit (default 20, maximum 100) and offset (default 0) to page through results. GET /conversations/{conversation_id} returns the owner's messages and citations in order.
 
+PATCH /conversations/{conversation_id} accepts a title of 1 to 200 characters. DELETE /conversations/{conversation_id} returns 204 and hides the conversation from history. This is a soft delete. Titles, messages and citations remain in the database. Deleted conversations cannot be read, renamed or continued through the API.
+
 For a synthetic end-to-end test, enable both `$env:RUN_PGVECTOR_TESTS='1'` and `$env:RUN_OLLAMA_TESTS='1'` in PowerShell and run `python -m unittest tests.test_semantic_search`. The test uses the migrated database, E5 and the local Ollama model.
 
 ## Code structure

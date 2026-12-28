@@ -12,8 +12,7 @@ export type Turn = {
   sources: Source[]
 }
 
-export type Conversation = {
-  id: number
+export type Conversation = Summary & {
   turns: Turn[]
 }
 
@@ -40,7 +39,7 @@ export async function listChats(offset: number, signal: AbortSignal): Promise<Su
 export async function openChat(id: number): Promise<Conversation> {
   const response = await fetch('/conversations/' + id, { cache: 'no-store' })
   if (!response.ok) throw new Error('Could not open conversation.')
-  const { messages }: { messages: Message[] } = await response.json()
+  const { title, messages }: { title: string; messages: Message[] } = await response.json()
   const turns: Turn[] = []
   for (let i = 0; i < messages.length; i += 2) {
     const question = messages[i]
@@ -50,7 +49,27 @@ export async function openChat(id: number): Promise<Conversation> {
     }
     turns.push({ question: question.content, answer: reply.content, sources: reply.sources })
   }
-  return { id, turns }
+  return { id, title, turns }
+}
+
+export async function deleteChat(id: number): Promise<void> {
+  const response = await fetch('/conversations/' + id, { method: 'DELETE' })
+  if (response.status === 401) throw new Error('Please sign in again.')
+  if (response.status === 404) throw new Error('This conversation is no longer available.')
+  if (response.status !== 204) throw new Error('Could not delete the conversation. Please try again.')
+}
+
+export async function renameChat(id: number, title: string): Promise<Summary> {
+  const response = await fetch('/conversations/' + id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  })
+  if (response.status === 401) throw new Error('Please sign in again.')
+  if (response.status === 404) throw new Error('This conversation is no longer available.')
+  if (response.status === 422) throw new Error('Use a single line of 1 to 200 characters.')
+  if (!response.ok) throw new Error('Could not save the title. Please try again.')
+  return response.json()
 }
 
 export async function ask(
