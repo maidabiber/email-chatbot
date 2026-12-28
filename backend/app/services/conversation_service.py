@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import Conversation, Message, MessageRole, User
@@ -13,7 +13,7 @@ def list_conversations(
 ) -> list[Conversation]:
     statement = (
         select(Conversation)
-        .where(Conversation.user_id == user_id)
+        .where(Conversation.user_id == user_id, Conversation.deleted_at.is_(None))
         .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
         .limit(limit)
         .offset(offset)
@@ -28,6 +28,7 @@ def get_conversation(
     statement = select(Conversation).join(Conversation.user).where(
         Conversation.id == conversation_id,
         Conversation.user_id == user_id,
+        Conversation.deleted_at.is_(None),
         User.deleted_at.is_(None),
     )
     if for_update:
@@ -36,6 +37,44 @@ def get_conversation(
     if conversation is None:
         raise HTTPException(404, "Conversation not found.")
     return conversation
+
+
+def rename_conversation(
+    db: Session, *, user_id: int, conversation_id: int, title: str
+) -> Conversation:
+    """Rename an owned conversation without changing its last message time."""
+    statement = (
+        update(Conversation)
+        .where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user_id,
+            Conversation.deleted_at.is_(None),
+        )
+        .values(title=title, updated_at=Conversation.updated_at)
+        .returning(Conversation)
+    )
+    try:
+        conversation = db.scalar(statement)
+        if conversation is None:
+            raise HTTPException(404, "Conversation not found.")
+        db.commit()
+        return conversation
+    except Exception:
+        db.rollback()
+        raise
+
+
+def delete_conversation(db: Session, *, user_id: int, conversation_id: int) -> None:
+    """Hide the conversation without deleting messages or citations."""
+    try:
+        conversation = get_conversation(
+            db, user_id=user_id, conversation_id=conversation_id, for_update=True
+        )
+        conversation.deleted_at = datetime.now(timezone.utc)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
 
 def save_turn(

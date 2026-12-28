@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ConversationHistory from './ConversationHistory'
 import ConversationView from './ConversationView'
 import { ask, currentUser, listChats, openChat, type Summary, type Conversation, type User } from './chat'
 
@@ -60,7 +61,7 @@ export default function App() {
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'nearest' })
-  }, [chat, pending])
+  }, [chat?.turns, pending])
 
   const userId = user?.id
   useEffect(() => {
@@ -90,6 +91,21 @@ export default function App() {
     void load()
     return () => controller.abort()
   }, [userId, offset, retry])
+
+  function deleted(id: number) {
+    setChats(items => items.filter(item => item.id !== id))
+    if (chat?.id === id) {
+      setChat(null)
+      setError('')
+      setMenu(false)
+      input.current?.focus()
+    }
+  }
+
+  function renamed(updated: Summary) {
+    setChats(items => items.map(item => item.id === updated.id ? updated : item))
+    setChat(current => current?.id === updated.id ? { ...current, title: updated.title } : current)
+  }
 
   async function select(id: number | null) {
     setNeedsLogin(false)
@@ -145,11 +161,13 @@ export default function App() {
       }
       const next = {
         id: conversationId,
+        updated_at: new Date().toISOString(),
+        title: chat?.title ?? Array.from(question.replace(/\s+/g, ' ')).slice(0, 200).join('').trim(),
         turns: [...(chat?.turns ?? []), turn],
       }
       setChat(next)
       setChats(items => [
-        { id: next.id, title: next.turns[0].question.slice(0, 200) },
+        { id: next.id, title: next.title, updated_at: next.updated_at },
         ...items.filter(item => item.id !== next.id),
       ])
       setOffset(0)
@@ -180,11 +198,8 @@ export default function App() {
         </button>
         <nav aria-label="Conversations">
           {user && <>
-            {chats.length > 0 && <small>Recent conversations</small>}
-            {chats.map(item => (
-              <button key={item.id} aria-current={chat?.id === item.id} disabled={busy}
-                title={item.title} onClick={() => select(item.id)}>{item.title}</button>
-            ))}
+            <ConversationHistory chats={chats} selectedId={chat?.id} onOpen={select}
+              busy={busy || historyStatus === 'loading'} onRename={renamed} onDelete={deleted} />
             {historyStatus === 'loading' && <small role="status">Loading conversations...</small>}
             {historyStatus === 'error' && (
               <button disabled={busy} onClick={() => setRetry(value => value + 1)}>
@@ -192,7 +207,7 @@ export default function App() {
               </button>
             )}
             {more && historyStatus === 'ready' && (
-              <button disabled={busy} onClick={() => setOffset(offset + 20)}>Show older chats</button>
+              <button disabled={busy} onClick={() => { setOffset(chats.length); setRetry(value => value + 1) }}>Show older chats</button>
             )}
           </>}
         </nav>
@@ -203,7 +218,7 @@ export default function App() {
       </aside>
       <main>
         <header>
-          <span>{chat?.turns[0]?.question ?? 'New chat'}</span>
+          <span>{chat?.title ?? 'New chat'}</span>
         </header>
         <div className="messages" role="log" aria-label="Chat messages">
           {!chat && !busy && user && <h1>{greeting}, {user.name.split(' ')[0]}.</h1>}
