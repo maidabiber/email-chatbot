@@ -45,6 +45,26 @@ class ProviderTests(TestCase):
         self.assertEqual(options["headers"]["Authorization"], "Bearer fake")
         self.assertNotIn("fake", str(options["json"]))
 
+        schema = options["json"]["response_format"]["json_schema"]
+        self.assertTrue(schema["strict"])
+        self.assertEqual(schema["schema"]["required"], ["quote", "answer"])
+
+    def test_invalid_generation_is_a_bad_gateway_response(self):
+        self.response.status_code = 400
+        self.response.json.return_value = {"error": {"code": "json_validate_failed"}}
+        with self.assertRaises(HTTPException) as exc:
+            chat.request_draft("Question", ["Text"])
+        self.assertEqual(exc.exception.status_code, 502)
+
+    def test_extra_list_item_falls_back_to_verified_quote(self):
+        hit = chat.SearchHit(email_id=7, subject="Bring pens and paper", part_id=None,
+                             filename=None, page=None, start=0, end=5, text="Other", score=0.9)
+        draft = chat.Draft(answer="Pens, paper, glue", quote=hit.subject)
+        self.response.json.return_value = {"choices": [{"message": {"content": draft.model_dump_json()}}]}
+        result = chat.generate_answer("What should I bring?", [hit])
+        self.assertEqual(result.answer, hit.subject)
+        self.assertEqual(result.sources[0].quote, hit.subject)
+
     def test_provider_errors_do_not_expose_content(self):
         self.response.json.return_value = {"choices": []}
         for status, expected in [(200, 502), (401, 503), (429, 429), (500, 503)]:

@@ -66,15 +66,41 @@ def ask_groq(question: str, passages: list[str]) -> Draft:
     key = os.getenv("GROQ_API_KEY", "").strip()
     if not key:
         raise HTTPException(503, "Groq API key is missing.")
+    evidence = []
+    for passage in passages:
+        subject, separator, text = passage.removeprefix("Subject: ").partition("\nText: ")
+        if separator and passage.startswith("Subject: "):
+            evidence.append({"subject": subject, "text": text})
+        else:
+            evidence.append({"text": passage})
     payload = {
         "model": "openai/gpt-oss-20b",
         "temperature": 0,
-        "max_completion_tokens": 1024,
-        "response_format": {"type": "json_object"},
+        "max_completion_tokens": 2048,
+        "reasoning_effort": "low",
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "email_answer",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {"quote": {"type": "string"}, "answer": {"type": "string"}},
+                    "required": ["quote", "answer"],
+                    "additionalProperties": False,
+                },
+            },
+        },
         "messages": [
-            {"role": "system", "content": SYSTEM + ' Return JSON with string fields "answer" and "quote".'},
+            {"role": "system", "content": SYSTEM + (
+                ' Return JSON with string fields "answer" and "quote".'
+                ' Choose evidence first. If a subject directly answers the question,'
+                ' copy that subject into quote and ignore all body text.'
+                ' Never include facts from other items or recommendations.'
+                ' Every item in a list answer must appear in the quote.'
+            )},
             {"role": "user", "content": json.dumps(
-                {"question": question, "passages": passages}, ensure_ascii=False
+                {"question": question, "passages": evidence}, ensure_ascii=False
             )},
         ],
     }
@@ -90,6 +116,13 @@ def ask_groq(question: str, passages: list[str]) -> Draft:
         raise HTTPException(504, "Groq timed out.") from None
     except requests.RequestException:
         raise HTTPException(503, "Groq is unavailable.") from None
+    if response.status_code == 400:
+        try:
+            code = response.json()["error"]["code"]
+        except (KeyError, ValueError, TypeError):
+            code = None
+        if code == "json_validate_failed":
+            raise HTTPException(502, "Invalid response from Groq.")
     if response.status_code == 429:
         raise HTTPException(429, "Groq rate limit reached. Try again later.")
     if response.status_code != 200:
@@ -184,4 +217,10 @@ def generate_answer(question: str, hits: list[SearchHit]) -> ChatResponse:
         email_id=source.email_id, subject=source.subject, part_id=source.part_id,
         filename=source.filename, page=source.page, quote=match.group(),
     )
-    return ChatResponse(answer=draft.answer, sources=[citation])
+    # For short comma-separated lists, prefer verified evidence to unsupported items.
+    answer = draft.answer
+    items = re.split(r",\s*(?:and\s+)?|\s+and\s+", answer.rstrip("."), flags=re.I)
+    if "," in answer and all(0 < len(item.split()) <= 4 for item in items):
+        if any(item.strip().casefold() not in citation.quote.casefold() for item in items):
+            answer = citation.quote
+    return ChatResponse(answer=answer, sources=[citation])

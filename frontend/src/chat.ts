@@ -62,7 +62,17 @@ export async function ask(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question, conversation_id: conversationId }),
   })
-  if (!response.ok) throw new Error('Could not get an answer. Please try again.')
+  if (!response.ok) {
+    const messages: Record<number, string> = {
+      401: 'Your session has expired. Please sign in again.',
+      404: 'This conversation is no longer available.',
+      429: 'Too many requests. Please wait a moment and try again.',
+      502: 'The AI returned an invalid response. Please try again.',
+      503: 'A service is temporarily unavailable. Please try again later.',
+      504: 'The AI took too long to respond. Please try again.',
+    }
+    throw new Error(messages[response.status] ?? 'Could not get an answer. Please try again.')
+  }
   const { conversation_id, answer, sources } = await response.json()
   return { conversationId: conversation_id, turn: { question, answer, sources } }
 }

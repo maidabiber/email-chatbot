@@ -155,8 +155,9 @@ export default function App() {
       setOffset(0)
       setRetry(value => value + 1)
       setText('')
-    } catch {
-      setError('Could not get an answer. Check your session and try again.')
+    } catch (err) {
+      setError(err instanceof Error && err.name === 'Error'
+        ? err.message : 'Could not reach the server. Please try again.')
     } finally {
       setPending(false)
       input.current?.focus()
