@@ -8,9 +8,14 @@ from app.schemas.search import SearchHit, SearchRequest
 from app.services.embeddings import MODEL_ID, embed
 
 
-def search_passages(db: Session, user_id: int, request: SearchRequest) -> list[SearchHit]:
+def search_passages(
+    db: Session, user_id: int, request: SearchRequest, *,
+    email_ids: tuple[int, ...] | None = None,
+    context: str = "",
+) -> list[SearchHit]:
     """Rank only the current user's indexed passages and return their sources."""
-    query = embed(request.question, query=True)
+    # Keep lexical ranking focused on the new question. Context is embedded locally.
+    query = embed(f"{context}\n{request.question}" if context else request.question, query=True)
     distance = ChunkVector.embedding.cosine_distance(query)
     # PDF page numbers start at one. The saved JSON array starts at zero.
     source = case(
@@ -53,6 +58,8 @@ def search_passages(db: Session, user_id: int, request: SearchRequest) -> list[S
         .order_by(rank, ChunkVector.email_id, ChunkVector.source_key, ChunkVector.chunk_index)
         .limit(request.limit)
     )
+    if email_ids is not None:
+        statement = statement.where(ChunkVector.email_id.in_(email_ids))
     if request.account_id is not None:
         statement = statement.where(EmailAccount.id == request.account_id)
     return [SearchHit(**row) for row in db.execute(statement).mappings() if row["text"]]

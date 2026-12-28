@@ -37,6 +37,20 @@ class ChatTests(TestCase):
         self.assertEqual(answer.sources[0].page, 2)
 
     @patch("app.services.chat_service.ask_ollama")
+    def test_short_sentence_with_comma_is_not_replaced_by_a_quote(self, ask):
+        source = hit().model_copy(update={"subject": "Workshop - online only"})
+        ask.return_value = Draft(answer="Yes, it is online.", quote=source.subject)
+        result = generate_answer("Is it online?", [], recent_hits=[source])
+        self.assertEqual(result.answer, "Yes, it is online.")
+        self.assertEqual(result.sources[0].quote, source.subject)
+
+    @patch("app.services.chat_service.ask_ollama")
+    def test_two_single_items_still_require_evidence(self, ask):
+        ask.return_value = Draft(answer="Electricity, water", quote="Electricity")
+        result = generate_answer("Which utilities?", [hit()])
+        self.assertEqual(result.answer, "Electricity")
+
+    @patch("app.services.chat_service.ask_ollama")
     def test_rejects_invented_quote_and_amount(self, ask):
         for quote, answer in [("Total 99 KM.", "99 KM"), ("Total 75 KM.", "99 KM"), ("", "")]:
             ask.return_value = Draft(quote=quote, answer=answer)

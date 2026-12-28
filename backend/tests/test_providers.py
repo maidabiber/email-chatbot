@@ -1,3 +1,4 @@
+import json
 import os
 from unittest import TestCase
 from unittest.mock import patch
@@ -48,6 +49,19 @@ class ProviderTests(TestCase):
         schema = options["json"]["response_format"]["json_schema"]
         self.assertTrue(schema["strict"])
         self.assertEqual(schema["schema"]["required"], ["quote", "answer"])
+
+    def test_recent_source_marker_is_metadata_not_part_of_the_quote(self):
+        draft = chat.Draft(answer="Yes", quote="Online")
+        self.response.json.return_value = {"choices": [{"message": {"content": draft.model_dump_json()}}]}
+        chat.ask_groq("Is it online?", [
+            chat.RECENT + "Subject: Meeting\nText: Online",
+            "Subject: Other\nText: At the office",
+        ])
+        messages = self.post.call_args.kwargs["json"]["messages"]
+        recent, other = json.loads(messages[1]["content"])["passages"]
+        self.assertEqual(recent, {"subject": "Meeting", "text": "Online", "recent_source": True})
+        self.assertNotIn("recent_source", other)
+        self.assertIn(chat.MEMORY_GUIDANCE, messages[0]["content"])
 
     def test_invalid_generation_is_a_bad_gateway_response(self):
         self.response.status_code = 400
