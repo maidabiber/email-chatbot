@@ -136,7 +136,9 @@ In [Swagger UI](http://127.0.0.1:8000/docs), open `POST /chat` and send a questi
 
 The response contains `answer` and `sources`. When available, one citation includes the email ID, subject, quote and any PDF filename, page and part ID. The API checks up to three indexed passages and uses an initial E5 similarity cutoff of 0.80. An empty sources list means no supported answer was found. Matching keywords in subjects and passage text improve ranking. Chat checks quoted terms, likely names and identifiers before asking the selected model to answer from subjects and passages. Capitalization and the similarity cutoff can cause missed matches. A quote from an email subject has no PDF page or filename. An unavailable local model can return 503.
 
-Treat the answer as a draft and check the quote against the original. Matching a quote and checking numeric strings cannot guarantee factual accuracy. This is a single-turn chat without conversation history.
+Treat the answer as a draft and check the quote against the original. Matching a quote and checking numeric strings cannot guarantee factual accuracy. Each successful POST /chat stores the question, answer and citations in the local database in plain text. Omit conversation_id to start a conversation or pass the returned conversation_id to append a turn. Previous messages are not sent to the model.
+
+GET /conversations returns the signed-in user's conversation summaries (id, title, updated_at), most recently active first. Use limit (default 20, maximum 100) and offset (default 0) to page through results. GET /conversations/{conversation_id} returns the owner's messages and citations in order.
 
 For a synthetic end-to-end test, enable both `$env:RUN_PGVECTOR_TESTS='1'` and `$env:RUN_OLLAMA_TESTS='1'` in PowerShell and run `python -m unittest tests.test_semantic_search`. The test uses the migrated database, E5 and the local Ollama model.
 

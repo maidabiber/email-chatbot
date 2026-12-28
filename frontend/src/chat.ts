@@ -13,7 +13,7 @@ export type Turn = {
 }
 
 export type Conversation = {
-  id: string
+  id: number
   turns: Turn[]
 }
 
@@ -26,13 +26,43 @@ export async function currentUser(): Promise<User | null> {
   return response.json()
 }
 
-export async function ask(question: string): Promise<Turn> {
+export type Summary = { id: number; title: string }
+type Message = { role: 'user' | 'assistant'; content: string; sources: Source[] }
+
+export async function listChats(offset: number, signal: AbortSignal): Promise<Summary[]> {
+  const response = await fetch('/conversations?limit=21&offset=' + offset, {
+    cache: 'no-store', signal,
+  })
+  if (!response.ok) throw new Error('Could not load conversations.')
+  return response.json()
+}
+
+export async function openChat(id: number): Promise<Conversation> {
+  const response = await fetch('/conversations/' + id, { cache: 'no-store' })
+  if (!response.ok) throw new Error('Could not open conversation.')
+  const { messages }: { messages: Message[] } = await response.json()
+  const turns: Turn[] = []
+  for (let i = 0; i < messages.length; i += 2) {
+    const question = messages[i]
+    const reply = messages[i + 1]
+    if (question.role !== 'user' || reply?.role !== 'assistant') {
+      throw new Error('Incomplete conversation.')
+    }
+    turns.push({ question: question.content, answer: reply.content, sources: reply.sources })
+  }
+  return { id, turns }
+}
+
+export async function ask(
+  question: string,
+  conversationId?: number,
+): Promise<{ conversationId: number; turn: Turn }> {
   const response = await fetch('/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, conversation_id: conversationId }),
   })
   if (!response.ok) throw new Error('Could not get an answer. Please try again.')
-  const { answer, sources } = await response.json()
-  return { question, answer, sources }
+  const { conversation_id, answer, sources } = await response.json()
+  return { conversationId: conversation_id, turn: { question, answer, sources } }
 }
