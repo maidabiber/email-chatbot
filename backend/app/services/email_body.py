@@ -88,11 +88,19 @@ def fetch_message_body(encrypted_token: bytes, gmail_id: str) -> str:
         return read_message_body(http, gmail_id)
 
 
-def read_message_body(http: Session, gmail_id: str) -> str:
+def message_payload(http: Session, gmail_id: str) -> tuple[str, dict]:
     url = f"{MESSAGES_URL}/{quote(gmail_id, safe='')}"
     data = fetch_json(http, url, {"format": "full", "fields": "payload"})
     if data == {}:
         raise HTTPException(404, "Email not found.")
+
+    if not isinstance(data.get("payload"), dict):
+        raise HTTPException(502, "Invalid message body from Gmail.")
+    return url, data["payload"]
+
+
+def read_message_body(http: Session, gmail_id: str, *, source=None) -> str:
+    url, payload = source or message_payload(http, gmail_id)
 
     def load_data(part_id: str) -> str:
         # Gmail can store a large text part separately from the message.
@@ -100,6 +108,6 @@ def read_message_body(http: Session, gmail_id: str) -> str:
         return fetch_json(http, part_url, {"fields": "data"})["data"]
 
     try:
-        return read_part(data["payload"], load_data)[1]
+        return read_part(payload, load_data)[1]
     except (LookupError, ValueError, TypeError, AttributeError, RecursionError):
         raise HTTPException(502, "Invalid message body from Gmail.") from None

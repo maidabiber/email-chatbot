@@ -35,8 +35,12 @@ def message_files(http, url: str):
     data = fetch_json(http, url, {"format": "full", "fields": "payload"})
     if data == {}:
         raise HTTPException(404, "Email not found.")
+    return files_from_payload(data.get("payload"))
+
+
+def files_from_payload(payload: dict):
     try:
-        return list(attachment_parts(data["payload"]))
+        return list(attachment_parts(payload))
     except (LookupError, ValueError, TypeError, AttributeError, RecursionError):
         raise HTTPException(502, "Invalid attachment data from Gmail.") from None
 
@@ -63,13 +67,17 @@ def download_attachment(token: bytes, gmail_id: str, part_id: str) -> tuple[Atta
         else:
             raise HTTPException(404, "Attachment not found.")
 
-        if info.size_bytes > MAX_ATTACHMENT_BYTES:
-            raise HTTPException(413, "Attachment exceeds 10 MiB.")
-        if body.get("attachmentId"):
-            key = quote(body["attachmentId"], safe="")
-            body = fetch_json(http, f"{url}/attachments/{key}", {"fields": "data"})
-            if body == {} and info.size_bytes:
-                raise HTTPException(404, "Attachment not found.")
+        return info, read_attachment(http, url, info, body)
+
+
+def read_attachment(http, url: str, info: AttachmentInfo, body: dict) -> bytes:
+    if info.size_bytes > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(413, "Attachment exceeds 10 MiB.")
+    if body.get("attachmentId"):
+        key = quote(body["attachmentId"], safe="")
+        body = fetch_json(http, f"{url}/attachments/{key}", {"fields": "data"})
+        if body == {} and info.size_bytes:
+            raise HTTPException(404, "Attachment not found.")
 
     encoded = body.get("data", "" if not info.size_bytes else None)
     if not isinstance(encoded, str) or len(encoded) > 4 * ((info.size_bytes + 2) // 3):
@@ -80,4 +88,4 @@ def download_attachment(token: bytes, gmail_id: str, part_id: str) -> tuple[Atta
         raise HTTPException(502, "Invalid attachment data from Gmail.") from None
     if len(content) != info.size_bytes:
         raise HTTPException(502, "Incomplete attachment from Gmail.")
-    return info, content
+    return content

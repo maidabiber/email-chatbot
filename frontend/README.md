@@ -14,4 +14,4 @@ The API saves each completed turn and returns a conversation ID for subsequent q
 
 The sidebar reads GET /gmail/accounts for connected addresses, auto-sync settings and recent background jobs. Job status is temporary (about one hour). The sidebar polls every minute while visible and every five seconds during queued or running jobs. Viewing the status does not start a sync.
 
-Use **Sync now** to queue a single inbox import. **Auto-sync** starts disabled and schedules a check every 15 minutes when enabled. Run the Celery worker for both actions and Beat for automatic checks (see the root README). Each run checks up to ten recent messages and excludes attachments. Disabling the schedule does not stop a running import.
+Use **Sync now** to queue a single inbox import. **Auto-sync** starts disabled and schedules a check every 15 minutes when enabled. Run the Celery worker for both actions and Beat for automatic checks (see the root README). Each run checks up to ten recent messages and automatically saves and indexes PDF attachments for chat. Previously processed messages reuse local copies. Disabling the schedule does not stop a running import.

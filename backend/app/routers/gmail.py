@@ -91,7 +91,7 @@ def prepare_inbox(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Save and index up to ten recent inbox bodies. Attachments are excluded."""
+    """Save and index up to ten recent inbox bodies. Save and index their PDF attachments too."""
     response.headers["Cache-Control"] = "private, no-store"
     return sync_and_index(db, user.id, account_id)
 

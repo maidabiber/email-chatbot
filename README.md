@@ -55,7 +55,7 @@ An empty inbox returns `[]`. Sign in again after a 401. If Google revoked author
 
 After signing in, linking Gmail and installing the local E5 model, call `POST /gmail/sync-and-index`. Add `?account_id=1` to select one linked account. Use the local account ID. The request waits for processing to finish. It runs once and does not schedule future imports.
 
-This saves up to ten recent inbox previews, stores missing message bodies as plain text in PostgreSQL and indexes them for search and chat. It skips attachments. To save only previews, keep using `POST /gmail/sync`.
+This saves up to ten recent inbox previews, stores missing message bodies as plain text in PostgreSQL and indexes them for search and chat. It also saves and indexes PDF attachments, including on previously imported messages when first checked. To save only previews, keep using `POST /gmail/sync`.
 
 - `fetched`, `saved` and `skipped` refer to previews. A skipped preview can still need a body or vectors.
 - `bodies_saved` counts newly fetched bodies. `ready` includes messages already indexed. `empty` counts messages without readable text.
@@ -89,7 +89,7 @@ python -m celery -A app.services.inbox_jobs:celery_app beat --schedule ../.venv/
 
 Automatic imports are off by default. In a signed-in session, use the linked Gmail account ID in `GET /gmail/accounts/1/schedule` to check the settings. Send `PUT /gmail/accounts/1/schedule` with `{"enabled": true}` to opt in or `{"enabled": false}` to disable. Enabling authorizes recurring local storage of message bodies and vectors even after sign-out. Disabling cancels queued automatic work when it reaches the worker. An import already in progress can finish. Saved data remains local.
 
-Beat sends a check every minute. The worker queues the first import on the next check, then at most once every 15 minutes per enabled account. It skips active scheduled jobs. Check `last_job_id` via `GET /gmail/jobs/{job_id}`. The API, Redis, PostgreSQL, worker and Beat run locally. When the machine is offline, missed runs are not replayed. Each run checks only the ten most recent inbox messages, so higher-volume accounts can miss older mail. Attachments require separate imports.
+Beat sends a check every minute. The worker queues the first import on the next check, then at most once every 15 minutes per enabled account. It skips active scheduled jobs. Check `last_job_id` via `GET /gmail/jobs/{job_id}`. The API, Redis, PostgreSQL, worker and Beat run locally. When the machine is offline, missed runs are not replayed. Each run checks only the ten most recent inbox messages, so higher-volume accounts can miss older mail. Manual and scheduled jobs automatically import PDFs. Other files require separate imports. Results count searchable, textless and failed PDFs in pdfs_ready, pdfs_empty and pdfs_failed. File errors mark the job partial without blocking other files.
 
 ## Save inbox previews
 
