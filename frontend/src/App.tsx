@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import ConversationRow from './ConversationRow'
+import ConversationHistory from './ConversationHistory'
 import ConversationView from './ConversationView'
 import { ask, currentUser, listChats, openChat, type Summary, type Conversation, type User } from './chat'
 
@@ -161,12 +161,13 @@ export default function App() {
       }
       const next = {
         id: conversationId,
+        updated_at: new Date().toISOString(),
         title: chat?.title ?? Array.from(question.replace(/\s+/g, ' ')).slice(0, 200).join('').trim(),
         turns: [...(chat?.turns ?? []), turn],
       }
       setChat(next)
       setChats(items => [
-        { id: next.id, title: next.title },
+        { id: next.id, title: next.title, updated_at: next.updated_at },
         ...items.filter(item => item.id !== next.id),
       ])
       setOffset(0)
@@ -197,12 +198,8 @@ export default function App() {
         </button>
         <nav aria-label="Conversations">
           {user && <>
-            {chats.length > 0 && <small>Recent conversations</small>}
-            {chats.map(item => (
-              <ConversationRow key={item.id} item={item} selected={chat?.id === item.id}
-                busy={busy || historyStatus === 'loading'} onOpen={() => select(item.id)}
-                onRename={renamed} onDelete={deleted} />
-            ))}
+            <ConversationHistory chats={chats} selectedId={chat?.id} onOpen={select}
+              busy={busy || historyStatus === 'loading'} onRename={renamed} onDelete={deleted} />
             {historyStatus === 'loading' && <small role="status">Loading conversations...</small>}
             {historyStatus === 'error' && (
               <button disabled={busy} onClick={() => setRetry(value => value + 1)}>

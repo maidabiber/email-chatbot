@@ -25,7 +25,7 @@ export async function currentUser(): Promise<User | null> {
   return response.json()
 }
 
-export type Summary = { id: number; title: string }
+export type Summary = { id: number; title: string; updated_at: string }
 type Message = { role: 'user' | 'assistant'; content: string; sources: Source[] }
 
 export async function listChats(offset: number, signal: AbortSignal): Promise<Summary[]> {
@@ -39,7 +39,7 @@ export async function listChats(offset: number, signal: AbortSignal): Promise<Su
 export async function openChat(id: number): Promise<Conversation> {
   const response = await fetch('/conversations/' + id, { cache: 'no-store' })
   if (!response.ok) throw new Error('Could not open conversation.')
-  const { title, messages }: { title: string; messages: Message[] } = await response.json()
+  const { title, updated_at, messages }: Summary & { messages: Message[] } = await response.json()
   const turns: Turn[] = []
   for (let i = 0; i < messages.length; i += 2) {
     const question = messages[i]
@@ -49,7 +49,7 @@ export async function openChat(id: number): Promise<Conversation> {
     }
     turns.push({ question: question.content, answer: reply.content, sources: reply.sources })
   }
-  return { id, title, turns }
+  return { id, title, updated_at, turns }
 }
 
 export async function deleteChat(id: number): Promise<void> {

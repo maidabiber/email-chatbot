@@ -37,6 +37,12 @@ aside button, .profile, nav small {
 }
 nav { overflow: auto; }
 nav small { margin-top: 32px; }
+nav h2 {
+  margin: 24px 14px 6px;
+  color: #676674;
+  font-size: 14px;
+  font-weight: 500;
+}
 nav button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 aside button:enabled:hover { background: #ece5dd; }
 .chat-row {

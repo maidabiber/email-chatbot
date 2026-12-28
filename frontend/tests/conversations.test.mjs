@@ -30,6 +30,7 @@ test('rename sends only the title and uses the saved summary', async t => {
 test('reopening uses the saved title and keeps the original question', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     title: 'Workshop',
+    updated_at: '2026-12-28T15:00:00Z',
     messages: [
       { role: 'user', content: 'When?' },
       { role: 'assistant', content: 'Monday', sources: [] },
@@ -37,6 +38,7 @@ test('reopening uses the saved title and keeps the original question', async t =
   }))
   const chat = await openChat(7)
   assert.equal(chat.title, 'Workshop')
+  assert.equal(chat.updated_at, '2026-12-28T15:00:00Z')
   assert.equal(chat.turns[0].question, 'When?')
 })
 
